@@ -10,10 +10,10 @@ LocalVision works end to end on synthetic photos, on both engines, with every an
 | --- | --- | --- |
 | Does it read clean printed text? | Yes, on synthetic photos. | Tesseract: 1 wrong character in 558. Apple Vision: 3 in 558. |
 | Do the rules pick the right values? | Yes, on these 11 photos. | 26/26 fields with perfect text (22/22 before the receipt check was added). |
-| Does it send the right photos to review? | On Tesseract, yes. **On Apple Vision, better but still too often.** | Apple Vision, expected from the measured replay (not yet rerun): 8 of 11 photos with the expected status, up from 5, using its own cut-off of 0.4. The other 3 are correct readings that Apple rated at its lowest level. |
+| Does it send the right photos to review? | On Tesseract, yes. **On Apple Vision, better but still too often.** | Apple Vision with its own cut-off of 0.4, confirmed on the owner's Mac: 8 of 11 photos with the expected status, up from 5. Both receipts and the ingredient label no longer go to review. Both motor-controller labels and the French label still do, although Apple read them correctly. |
 | How sure can we be? | Not very. | 11 synthetic photos means even a perfect score only shows the true rate is probably above roughly 74–85%. |
 
-The most important open problem is still the Apple Vision review rate, though it is smaller now. Apple Vision reports confidence in only three steps, and the original hand-picked cut-off (0.60) sent every reading below full confidence to review. Since 2026-12-11 Apple Vision uses its own cut-off of 0.4, which reviews only its lowest step. On the test photos this cut needless reviews from 6 photos to 3 without accepting a wrong value, but the sample is far too small to show that it is safe.
+The most important open problem is still the Apple Vision review rate, though it is smaller now. Apple Vision reports confidence in only three steps, and the original hand-picked cut-off (0.60) sent every reading below full confidence to review. Since 2026-12-11 Apple Vision uses its own cut-off of 0.4, which reviews only its lowest step. On the owner's Mac this cut needless reviews from 6 photos to 3 without accepting a wrong value: both receipts and the ingredient label now go through, while both motor-controller labels and the French label still go to review. The sample is far too small to show that the setting is safe.
 
 ## Decisions and why
 
@@ -133,9 +133,21 @@ Run by the owner at commit 18faf03: Apple silicon, macOS 15.5, `--language en-US
 
 - **How it works.** Each OCR engine can now set its own review cut-off. Apple Vision's is 0.4, which sits between its 0.3 and 0.5 levels, so the rounding of Apple's 0.3 (stored as 0.30000001) cannot change the result. Tesseract and any other engine keep 0.60. A profile that sets `minimum_confidence` still overrides the engine. Text-only scans use the engine's cut-off too. Every result now records the cut-off it used, in `minimum_confidence`.
 - **Also changed:** the starter template under **Custom rules** in the browser no longer sets 0.6, because that would have silently overridden the Apple setting.
-- **Expected effect, from the replay on the owner's Mac:** 5/11 photos handled without a person instead of 2/11, 8/11 statuses and 13/15 decisions as expected instead of 5/11 and 11/15, and no wrong value accepted. This is a prediction from the recorded readings. It has not yet been confirmed by a fresh Mac run of the shipped code.
+- **Expected effect, from the replay on the owner's Mac:** 5/11 photos handled without a person instead of 2/11, 8/11 statuses and 13/15 decisions as expected instead of 5/11 and 11/15, and no wrong value accepted. This was a prediction from the recorded readings; the next entry confirms it.
 - **Tesseract after the change:** unchanged (26/26 fields, 15/15 decisions, 11/11 statuses). Tests: 48 pass, including new tests for engine defaults, profile overrides, text-only scans and the 0.3 rounding.
 - **Risk accepted:** values Apple rates at 0.5 are now accepted without review. In the earlier run, 2 of the 7 lines at that level were misread, harmlessly in both cases (an extra space and a look-alike letter, both corrected by the profiles). A misread digit at that level would now pass unless another check catches it.
+
+### 2026-12-11 — Apple Vision with the 0.4 cut-off, confirmed (owner's Mac)
+
+Run by the owner on Apple silicon, macOS 15.5, `--language en-US --language fr-FR`, with the shipped code that gives Apple Vision its own 0.4 cut-off.
+
+- **Result:** 26/26 fields (95% interval 87–100%), 13/15 decisions (62–96%) and 8/11 statuses (43–90%), exactly as the replay predicted. **5 of 11 photos went through without a person, up from 2, and all 5 matched the expected results** (0 wrong out of 5 still allows an error rate of up to 43%).
+- **Which photos moved:**
+  - **No longer sent to review:** both receipts (the upright one and the sideways one) and the ingredient label. Their arithmetic and expense-limit checks now run normally.
+  - **Still sent to review, although read correctly:** both motor-controller labels and the French packaging label. In each of them, at least one value Apple read correctly was rated at its lowest confidence level.
+  - **Unchanged:** the fiber label and the clear work order were already handled automatically. The ambiguous fiber label, the blurred work order and the defocused label still go to review, as they should.
+- **The two remaining decision mismatches** are the model check on both motor-controller labels, held for review instead of passing on one and failing on the other. This is worked out from the counts rather than read off the report: the receipts and the ingredient label now go through, so all their decisions resolved, which leaves the controllers' model checks as the only ones still held.
+- **A correction.** Before this run, the assistant told the owner that the motor-controller labels and the French label would leave review. That was wrong: it was the receipts and the ingredient label. The table of counts was right, but the photo names were guessed instead of being read from the data. Name photos only from a run's per-photo output.
 
 ## Research and alternatives
 
