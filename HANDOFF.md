@@ -10,10 +10,10 @@ LocalVision works end to end on synthetic photos, on both engines, with every an
 | --- | --- | --- |
 | Does it read clean printed text? | Yes, on synthetic photos. | Tesseract: 1 wrong character in 558. Apple Vision: 3 in 558. |
 | Do the rules pick the right values? | Yes, on these 11 photos. | 26/26 fields with perfect text (22/22 before the receipt check was added). |
-| Does it send the right photos to review? | On Tesseract, yes. **On Apple Vision, no: it over-flags.** | Apple Vision: 5 of 11 photos got the expected status. All 10 wrong checks are correct readings that Apple scored below full confidence; the cut-off, not the reading, is the cause. |
+| Does it send the right photos to review? | On Tesseract, yes. **On Apple Vision, better but still too often.** | Apple Vision, expected from the measured replay (not yet rerun): 8 of 11 photos with the expected status, up from 5, using its own cut-off of 0.4. The other 3 are correct readings that Apple rated at its lowest level. |
 | How sure can we be? | Not very. | 11 synthetic photos means even a perfect score only shows the true rate is probably above roughly 74–85%. |
 
-The most important open problem is the Apple Vision review rate. On the Mac, which is the main platform, most correct readings are sent to manual review, because the confidence cut-off (0.60) was chosen by hand and never tuned for how Apple Vision reports confidence.
+The most important open problem is still the Apple Vision review rate, though it is smaller now. Apple Vision reports confidence in only three steps, and the original hand-picked cut-off (0.60) sent every reading below full confidence to review. Since 2026-12-11 Apple Vision uses its own cut-off of 0.4, which reviews only its lowest step. On the test photos this cut needless reviews from 6 photos to 3 without accepting a wrong value, but the sample is far too small to show that it is safe.
 
 ## Decisions and why
 
@@ -127,6 +127,16 @@ Run by the owner at commit 18faf03: Apple silicon, macOS 15.5, `--language en-US
 - **A cut-off of exactly 0.30 is fragile.** Apple reports its lowest level as a 32-bit number that becomes 0.30000001, which is why "below 0.30" flags nothing. A real setting should sit between Apple's levels: 0.4 to review only the lowest level, or 0 to switch the confidence check off.
 - Nothing has been changed yet. Which option to use is the owner's decision, because it changes which photos people are asked to check.
 
+### 2026-12-11 — decision: Apple Vision reviews only its lowest confidence level
+
+**Decided by the owner** after the cut-off comparison above: Apple Vision now sends a value to review only when Apple rates it at its lowest level (about 0.3).
+
+- **How it works.** Each OCR engine can now set its own review cut-off. Apple Vision's is 0.4, which sits between its 0.3 and 0.5 levels, so the rounding of Apple's 0.3 (stored as 0.30000001) cannot change the result. Tesseract and any other engine keep 0.60. A profile that sets `minimum_confidence` still overrides the engine. Text-only scans use the engine's cut-off too. Every result now records the cut-off it used, in `minimum_confidence`.
+- **Also changed:** the starter template under **Custom rules** in the browser no longer sets 0.6, because that would have silently overridden the Apple setting.
+- **Expected effect, from the replay on the owner's Mac:** 5/11 photos handled without a person instead of 2/11, 8/11 statuses and 13/15 decisions as expected instead of 5/11 and 11/15, and no wrong value accepted. This is a prediction from the recorded readings. It has not yet been confirmed by a fresh Mac run of the shipped code.
+- **Tesseract after the change:** unchanged (26/26 fields, 15/15 decisions, 11/11 statuses). Tests: 48 pass, including new tests for engine defaults, profile overrides, text-only scans and the 0.3 rounding.
+- **Risk accepted:** values Apple rates at 0.5 are now accepted without review. In the earlier run, 2 of the 7 lines at that level were misread, harmlessly in both cases (an extra space and a look-alike letter, both corrected by the profiles). A misread digit at that level would now pass unless another check catches it.
+
 ## Research and alternatives
 
 - **Apple Vision** offers accurate and fast modes, language selection, per-line confidence and normalized positions. Its newer document API recognizes structure on macOS 26 and later. [Text recognition](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) · [Recognized text](https://developer.apple.com/documentation/vision/vnrecognizedtext) · [Document recognition](https://developer.apple.com/documentation/vision/recognizedocumentsrequest)
@@ -138,7 +148,7 @@ Run by the owner at commit 18faf03: Apple silicon, macOS 15.5, `--language en-US
 ## Open questions
 
 1. **How accurate is it on real photos?** Every number above comes from 11 synthetic photos in one font, checked with profiles written for those same photos. The next step is a held-out set of real photos the profiles have never seen.
-2. **What confidence cut-off should Apple Vision use?** Answered in part: Apple uses only 0.3, 0.5 and 1.0, and all of its misreads were below 1.0, but every one was harmless. The choices are to keep reviewing everything below 1.0, review only the lowest level (0.3), or let an independent check (receipt arithmetic, an exact match to a saved record) confirm a low-confidence value. The cut-off table on the next Mac run will show what each choice does to these photos. The owner decides, ideally after a test on real photos.
+2. **Is Apple Vision's 0.4 cut-off safe on real photos?** It was chosen from 35 lines on synthetic photos, where every low-confidence misread happened to be harmless. Check it on a real held-out set. Also try letting an independent check (receipt arithmetic, an exact match to a saved record) confirm a value Apple rated at its lowest level.
 3. **Should the rules use positions?** Boxes are stored but the rules only read flattened text. Using layout could resolve the "ambiguous" fiber label, which a person resolves at a glance.
 4. **Which name ships?** FieldImprint or LocalVision, for everything. The owner decides.
 5. **Not yet tested at all:** handwriting, strong perspective, curved labels, non-Latin scripts, glare, low resolution, and real production photos.

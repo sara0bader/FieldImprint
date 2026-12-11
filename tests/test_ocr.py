@@ -134,3 +134,13 @@ class AppleHelperCacheTests(unittest.TestCase):
             self.assertEqual(first.parent, root / 'cache')
             self.assertEqual(log.read_text().count('compiled'), 1)
             self.assertEqual([path.name for path in (root / 'cache').iterdir()], [first.name])
+
+
+class AppleCutoffTests(unittest.TestCase):
+    def test_apple_cutoff_sits_between_its_reported_levels(self):
+        import struct
+        from localvision.ocr import AppleVisionBackend
+
+        lowest, middle = (struct.unpack('f', struct.pack('f', value))[0] for value in (0.3, 0.5))
+        self.assertLess(lowest, AppleVisionBackend.default_minimum_confidence)
+        self.assertGreaterEqual(middle, AppleVisionBackend.default_minimum_confidence)

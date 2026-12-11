@@ -296,6 +296,7 @@ def run_benchmark(backend: str, languages: tuple[str, ...]) -> dict:
 
     return {
         "engine": app.engine_name,
+        "default_minimum_confidence": app.minimum_confidence,
         "language_options": list(languages),
         "case_count": len(cases),
         "ocr": summarize_ocr(reports),
@@ -333,7 +334,8 @@ def _interval_text(interval) -> str:
 
 
 def print_report(report: dict) -> None:
-    print(f"{report['engine']} · {report['case_count']} synthetic images")
+    print(f"{report['engine']} · {report['case_count']} synthetic images · "
+          f"review cut-off {report['default_minimum_confidence']:.2f} unless a profile sets its own")
     if report["language_options"]:
         print("Languages " + ", ".join(report["language_options"]))
     for label, key in (("All images", "ocr"), ("Readable images", "ocr_readable_cases")):

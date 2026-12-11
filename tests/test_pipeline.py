@@ -121,6 +121,32 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("'abc123.jpg'", result['error'])
         self.assertIn('the LocalVision data folder', result['error'])
 
+    def test_each_engine_has_its_own_review_cutoff_unless_the_profile_sets_one(self):
+        rules = {'name': 'Serial', 'fields': [
+            {'name': 'serial', 'type': 'regex', 'pattern': r'Serial: (\S+)', 'required': True}]}
+        cases = (
+            # (engine default, profile setting, line confidence, expected status)
+            (None, None, 0.5, 'review'),   # an engine without its own default uses 0.60
+            (0.4, None, 0.5, 'ok'),        # Apple Vision's middle level is accepted
+            (0.4, None, 0.30000001192092896, 'review'),  # its lowest level is not
+            (0.4, 0.6, 0.5, 'review'),     # a profile's own setting wins
+        )
+        for engine_default, profile_minimum, confidence, expected in cases:
+            with self.subTest(engine=engine_default, profile=profile_minimum, confidence=confidence):
+                backend = ExampleBackend()
+                backend.cache_key = f'example/{engine_default}/{confidence}'
+                if engine_default is not None:
+                    backend.default_minimum_confidence = engine_default
+                backend.output = OCRResult((OCRLine('Serial: NX-402817', confidence),))
+                app = LocalVision(self.working_dir, backend)
+                config = dict(rules, **({'minimum_confidence': profile_minimum} if profile_minimum else {}))
+                result = app.process_bytes(self.image, 'photo.jpg', config)
+                self.assertEqual(result['status'], expected)
+                self.assertEqual(result['minimum_confidence'], profile_minimum or engine_default or 0.6)
+                text_only = app.process_bytes(self.image, 'photo.jpg')
+                self.assertEqual(text_only['minimum_confidence'], engine_default or 0.6)
+                self.assertEqual(text_only['status'] == 'review', confidence < (engine_default or 0.6))
+
     def test_parallel_duplicate_uploads_share_one_ocr_result(self):
         with ThreadPoolExecutor(max_workers=4) as threads:
             results = list(threads.map(lambda index: self.app.process_bytes(self.image, f'{index}.jpg'), range(8)))

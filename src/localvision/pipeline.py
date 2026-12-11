@@ -59,6 +59,8 @@ class LocalVision:
         self.database_path = self.data_dir / 'history.sqlite3'
         self.backend = make_backend(backend, languages) if isinstance(backend, str) else backend
         self.engine_name = self.backend.name
+        # Each engine reports confidence on its own scale, so each has its own review cut-off.
+        self.minimum_confidence = getattr(self.backend, 'default_minimum_confidence', DEFAULT_MINIMUM_CONFIDENCE)
         self._locks = [Lock() for _ in range(32)]
         os.close(os.open(self.database_path, os.O_CREAT | os.O_RDWR, 0o600))
         with self._database() as connection:
@@ -127,10 +129,10 @@ class LocalVision:
 
         result = self._base_result(filename, source, ruleset)
         result.update(text=ocr.text, lines=[asdict(line) for line in ocr.lines],
-                      orientation=ocr.orientation, cached=cached)
+                      orientation=ocr.orientation, cached=cached, minimum_confidence=self.minimum_confidence)
         if ruleset is not None:
-            result.update(interpret(ocr.lines, ruleset))
-        elif any(line.confidence is not None and line.confidence < DEFAULT_MINIMUM_CONFIDENCE
+            result.update(interpret(ocr.lines, ruleset, self.minimum_confidence))
+        elif any(line.confidence is not None and line.confidence < self.minimum_confidence
                  for line in ocr.lines):
             result['needs_review'] = True
             result['review_reasons'].append('Some text was recognized with low confidence.')
@@ -179,6 +181,7 @@ class LocalVision:
             'engine': self.engine_name, 'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
             'cached': False, 'orientation': 0, 'text': '', 'lines': [], 'fields': {}, 'evidence': {},
             'decisions': [], 'needs_review': False, 'review_reasons': [], 'error': None,
+            'minimum_confidence': None,
         }
 
     def _private_paths_removed(self, message):

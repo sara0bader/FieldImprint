@@ -34,8 +34,9 @@ _OPERATORS = {
 }
 _NUMERIC_TYPES = {"integer", "number", "percentage"}
 
-# The confidence below which a reading counts as uncertain, unless a profile sets its own.
-# Chosen by hand and not yet measured for either engine: see HANDOFF.md.
+# The confidence below which a reading counts as uncertain, unless the OCR engine or the
+# profile sets its own. Chosen by hand for Tesseract; Apple Vision uses its own default
+# (see AppleVisionBackend and HANDOFF.md).
 DEFAULT_MINIMUM_CONFIDENCE = 0.60
 
 # Cyrillic and Greek letters that look like Latin ones, from the Unicode confusables list
@@ -257,7 +258,8 @@ class Ruleset:
     name: str
     fields: tuple = ()
     decisions: tuple = ()
-    minimum_confidence: float = DEFAULT_MINIMUM_CONFIDENCE
+    # None means "use the OCR engine's default"; a profile can set its own.
+    minimum_confidence: float | None = None
     records: Mapping | None = None
 
     @classmethod
@@ -265,9 +267,9 @@ class Ruleset:
         config = _mapping(config, "Rule profile")
         _check_keys(config, {"name", "minimum_confidence", "fields", "decisions", "records"}, "Rule profile")
         name = _string(config.get("name"), "Profile name")
-        minimum = _probability(
-            config.get("minimum_confidence", DEFAULT_MINIMUM_CONFIDENCE), "minimum_confidence",
-        )
+        minimum = config.get("minimum_confidence")
+        if minimum is not None:
+            minimum = _probability(minimum, "minimum_confidence")
         fields = tuple(_field(item) for item in _array(config.get("fields", []), "fields"))
         field_by_name = {field.name: field for field in fields}
         if len(field_by_name) != len(fields):
@@ -704,10 +706,17 @@ def _decision_result(decision, fields, uncertain, records):
     return result
 
 
-def interpret(ocr_lines, ruleset):
-    """Extract values, preserve match evidence, and evaluate configured decisions."""
+def interpret(ocr_lines, ruleset, default_minimum_confidence=DEFAULT_MINIMUM_CONFIDENCE):
+    """Extract values, preserve match evidence, and evaluate configured decisions.
+
+    default_minimum_confidence is the OCR engine's review cut-off. It applies unless the
+    profile sets its own minimum_confidence.
+    """
     if isinstance(ruleset, Mapping):
         ruleset = Ruleset.from_dict(ruleset)
+    minimum = ruleset.minimum_confidence
+    if minimum is None:
+        minimum = default_minimum_confidence
     document = _Document(ocr_lines)
     strategies = {
         "regex": _regex_matches,
@@ -720,8 +729,8 @@ def interpret(ocr_lines, ruleset):
     review_reasons = []
     if not document.text.strip():
         review_reasons.append("No text was recognized.")
-    elif ruleset.minimum_confidence and not any(
-        confidence is not None and confidence >= ruleset.minimum_confidence
+    elif minimum and not any(
+        confidence is not None and confidence >= minimum
         for confidence in document.confidences
     ):
         review_reasons.append("OCR confidence was low or unavailable throughout the image.")
@@ -729,7 +738,7 @@ def interpret(ocr_lines, ruleset):
     for field in ruleset.fields:
         matches = strategies[field.kind](document.match_text, field)
         evidence[field.name] = [document.evidence(match) for match in matches]
-        value, reasons = _selected_field(field, evidence[field.name], ruleset.minimum_confidence)
+        value, reasons = _selected_field(field, evidence[field.name], minimum)
         fields[field.name] = value
         if reasons:
             uncertain.add(field.name)
@@ -761,4 +770,5 @@ def interpret(ocr_lines, ruleset):
         "decisions": decisions,
         "needs_review": bool(review_reasons),
         "review_reasons": review_reasons,
+        "minimum_confidence": minimum,
     }

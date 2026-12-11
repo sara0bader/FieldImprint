@@ -10,7 +10,6 @@ const statusNames = {ok: "Ready", review: "Needs review", failed: "Failed"};
 const decisionNames = {pass: "Passed", passed: "Passed", match: "Matched", fail: "Failed", failed: "Failed", mismatch: "Mismatch", review: "Needs review", unknown: "Needs review", indeterminate: "Needs review"};
 const defaultRules = {
   name: "Custom text search",
-  minimum_confidence: 0.6,
   fields: [{name: "label", type: "keyword", keywords: ["calibration"], threshold: 0.85, required: true}],
 };
 

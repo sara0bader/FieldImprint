@@ -110,6 +110,8 @@ A profile is a small JSON file that says which values to pull out and which chec
 }
 ```
 
+`minimum_confidence` is optional. A value read with lower confidence than this goes to review. Leave it out to use the engine's own setting: 0.4 for Apple Vision, which reports confidence in only a few coarse steps, and 0.60 for Tesseract. Each result records the cut-off that was used.
+
 Load it with **Custom rules** in the browser, with `--rules` on the command line, or by passing its path or contents to `process` in Python.
 
 There are three kinds of field:
@@ -149,7 +151,7 @@ When you give a URL, the app contacts that website to download the image, and th
 
 ## How accurate is it?
 
-So far LocalVision has only been measured on 11 synthetic test photos. On those it reads clean printed text almost perfectly with both engines, and its rules pick the right values. With Apple Vision it currently sends too many correct photos to review. It has not yet been tested on real-world photos, handwriting, strong perspective or non-Latin scripts. See [HANDOFF.md](HANDOFF.md) for the measured results.
+So far LocalVision has only been measured on 11 synthetic test photos. On those it reads clean printed text almost perfectly with both engines, and its rules pick the right values. With Apple Vision it still sends some correct photos to review (3 of 11 test photos, down from 6), because it reports low confidence on text it actually read correctly. It has not yet been tested on real-world photos, handwriting, strong perspective or non-Latin scripts. See [HANDOFF.md](HANDOFF.md) for the measured results.
 
 The text can be read correctly and still be misunderstood, and the app can be confident and still wrong. For anything that matters, look at the photo and the highlighted evidence before acting on a result.
 

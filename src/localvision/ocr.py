@@ -123,6 +123,11 @@ class AppleVisionBackend:
     """Use a bundled Swift helper to run VNRecognizeTextRequest locally."""
 
     name = "apple"
+    # Apple Vision reports only about three confidence levels: 0.3, 0.5 and 1.0. Measured on
+    # the owner's Mac (HANDOFF.md, 2026-12-11), reviewing only the lowest level halved needless
+    # reviews without accepting a wrong value. 0.4 sits between levels, so float rounding of
+    # Apple's 0.3 (stored as 0.30000001) cannot change the outcome.
+    default_minimum_confidence = 0.4
 
     def __init__(self, languages: tuple[str, ...] = ()) -> None:
         if platform.system() != "Darwin":
