@@ -27,16 +27,18 @@ class IntervalTests(unittest.TestCase):
 
 
 class AttributionTests(unittest.TestCase):
-    def test_each_wrong_check_gets_one_cause(self):
-        perfect_text = _report(True, True, True)
-        # Rules fail on perfect text: an extraction error regardless of OCR.
-        causes = benchmark.attribute_errors({}, _report(False, True, True), _report(False, True, True), 0)
+    def test_each_wrong_check_is_blamed_on_the_first_run_that_gets_it_wrong(self):
+        right = _report(True, True, True)
+        # Wrong even on perfect text: the rules.
+        causes = benchmark.attribute_errors(_report(False, True, True), _report(False, True, True),
+                                            _report(False, True, True))
         self.assertEqual(causes["extraction"], 1)
-        # Rules work on perfect text, the engine misread characters.
-        causes = benchmark.attribute_errors({}, perfect_text, _report(True, False, True), 3)
+        # Right on perfect text, wrong on the engine's text even when fully trusted: a misread.
+        causes = benchmark.attribute_errors(right, _report(True, False, True), _report(True, False, True))
         self.assertEqual(causes["ocr_text"], 1)
-        # Every character was right, yet the outcome changed: reported confidence caused it.
-        causes = benchmark.attribute_errors({}, perfect_text, _report(True, True, False), 0)
+        # Right on the engine's text when trusted, wrong with its reported confidence.
+        # This holds even if the photo had harmless misreads elsewhere.
+        causes = benchmark.attribute_errors(right, right, _report(True, True, False))
         self.assertEqual(causes["ocr_confidence"], 1)
         self.assertEqual(causes["correct"], 2)
 

@@ -78,25 +78,33 @@ def wilson_interval(correct: int, total: int, z: float = 1.96) -> tuple[float, f
     return max(0.0, centre - half), min(1.0, centre + half)
 
 
-def attribute_errors(case: dict, transcript_only: dict, end_to_end: dict, character_edits: int) -> dict:
-    """Say why each end-to-end check was wrong.
+def attribute_errors(transcript_only: dict, confident_reading: dict, end_to_end: dict) -> dict:
+    """Say why each end-to-end check was wrong, by rerunning the rules with one cause removed.
 
-    The same rules run twice: once on the true transcript and once on what the engine read.
-    - extraction: the rules are wrong even on perfect text.
-    - ocr_text: the rules work on perfect text, but the engine misread characters.
-    - ocr_confidence: the engine read every character correctly, but its reported
-      confidence changed the outcome (usually by sending the photo to review).
+    - transcript_only: the rules on the true text, with full confidence.
+    - confident_reading: the rules on the engine's actual text, with full confidence.
+    - end_to_end: the rules on the engine's actual text and its reported confidence.
+
+    A wrong check is blamed on the first run where it goes wrong:
+    - extraction: wrong even on perfect text, so the rules need fixing.
+    - ocr_text: right on perfect text, but wrong on the engine's text even when it is
+      fully trusted, so a misread changed the outcome.
+    - ocr_confidence: right on the engine's text when it is fully trusted, so the
+      engine's reported confidence alone changed the outcome (usually to review).
     """
-    def pairs(report):
+    def checks(report):
         return [*report["field_checks"], *report["decisions"], report["status"]]
 
+    def wrong(check):
+        return check["expected"] != check["actual"]
+
     causes = {"correct": 0, "extraction": 0, "ocr_text": 0, "ocr_confidence": 0}
-    for known, observed in zip(pairs(transcript_only), pairs(end_to_end)):
-        if observed["expected"] == observed["actual"]:
+    for known, trusted, observed in zip(checks(transcript_only), checks(confident_reading), checks(end_to_end)):
+        if not wrong(observed):
             causes["correct"] += 1
-        elif known["expected"] != known["actual"]:
+        elif wrong(known):
             causes["extraction"] += 1
-        elif character_edits:
+        elif wrong(trusted):
             causes["ocr_text"] += 1
         else:
             causes["ocr_confidence"] += 1
@@ -216,6 +224,12 @@ def run_benchmark(backend: str, languages: tuple[str, ...]) -> dict:
         transcription = tuple(OCRLine(line, 1.0) for line in case["expected_text"].splitlines())
         rules_result = interpret(transcription, Ruleset.from_dict(profile))
         rules_result["status"] = "review" if rules_result["needs_review"] else "ok"
+        # The same rules on what the engine actually read, but trusting every line fully.
+        trusted_lines = tuple(OCRLine(line["text"], 1.0, None) for line in result["lines"])
+        trusted_result = interpret(trusted_lines, Ruleset.from_dict(profile))
+        trusted_result["status"] = "review" if trusted_result["needs_review"] else "ok"
+        if result["status"] == "failed":
+            trusted_result["status"] = "failed"
         ocr_scores = recognition_scores(case["expected_text"], result["text"])
         end_to_end = check_interpretation(case, result, profile, transcript_only=False)
         transcript_only = check_interpretation(case, rules_result, profile, transcript_only=True)
@@ -227,7 +241,11 @@ def run_benchmark(backend: str, languages: tuple[str, ...]) -> dict:
             "expected_text": case["expected_text"],
             "end_to_end": end_to_end,
             "transcript_only": transcript_only,
-            "error_causes": attribute_errors(case, transcript_only, end_to_end, ocr_scores["character_edits"]),
+            "error_causes": attribute_errors(
+                transcript_only,
+                check_interpretation(case, trusted_result, profile, transcript_only=False),
+                end_to_end,
+            ),
             "orientation": result["orientation"],
             "cold_seconds": round(cold_elapsed, 6),
             "warm_seconds": round(warm_elapsed, 6),

@@ -10,7 +10,7 @@ LocalVision works end to end on synthetic photos, on both engines, with every an
 | --- | --- | --- |
 | Does it read clean printed text? | Yes, on synthetic photos. | Tesseract: 1 wrong character in 558. Apple Vision: 3 in 558. |
 | Do the rules pick the right values? | Yes, on these 11 photos. | 26/26 fields with perfect text (22/22 before the receipt check was added). |
-| Does it send the right photos to review? | On Tesseract, yes. **On Apple Vision, no: it over-flags.** | Apple Vision: only 5 of 11 photos got the expected status; 6 clear photos went to review. |
+| Does it send the right photos to review? | On Tesseract, yes. **On Apple Vision, no: it over-flags.** | Apple Vision: 5 of 11 photos got the expected status, before and after the fixes; the rest went to review although their values were read correctly. |
 | How sure can we be? | Not very. | 11 synthetic photos means even a perfect score only shows the true rate is probably above roughly 74–85%. |
 
 The most important open problem is the Apple Vision review rate. On the Mac, which is the main platform, most correct readings are sent to manual review, because the confidence cut-off (0.60) was chosen by hand and never tuned for how Apple Vision reports confidence.
@@ -84,9 +84,21 @@ Each fix has a test, and each was tried through the browser with Tesseract by up
 - **No folder paths in stored errors.** Failure messages no longer include the workspace or temporary folder; the truncated-file error now names only the stored image's file name.
 - **One default cut-off.** Text-only scans now use the same 0.60 as profiles (it was 0.65). This makes text-only scans slightly less likely to go to review. Neither value has been measured; that is still open question 2.
 - **Web security tests.** New tests check that the server refuses other host names (protection against DNS rebinding), refuses writes from other web pages or without the page's marker header, and rejects oversized uploads before reading them.
-- **Swift helper cached.** The compiled helper is kept in `~/Library/Caches/LocalVision` (or `LOCALVISION_CACHE_DIR`), named after a fingerprint of its source, macOS version and processor, so it is compiled once rather than on every launch. This was tested on Linux with a stand-in compiler; **it has not yet been tried on a real Mac.**
+- **Swift helper cached.** The compiled helper is kept in `~/Library/Caches/LocalVision` (or `LOCALVISION_CACHE_DIR`), named after a fingerprint of its source, macOS version and processor, so it is compiled once rather than on every launch. This was tested on Linux with a stand-in compiler, then confirmed on the owner's Mac (see the next entry).
 - **Benchmark after the fixes (Tesseract 5.3.4, French then English):** reading unchanged (1/558 characters wrong on readable photos). Rules: 26/26 fields (95% interval 87–100%), 15/15 decisions (80–100%) and 11/11 statuses (74–100%), on perfect text and end to end. The two extra fields and two extra decisions come from the receipt arithmetic check.
 - **Expected effect on Apple Vision, not yet measured:** the look-alike fix should let the receipt's `TAX` line match. The over-flagging problem is unchanged, because it comes from the confidence cut-off, which was not changed.
+
+### 2026-12-11 — Apple Vision after the fixes (owner's Mac)
+
+Run by the owner on Apple silicon, macOS 15.5, with `--backend apple --language en-US --language fr-FR`. This is their summary; the full report, including the line-confidence section, has not been recorded yet.
+
+- Tests: all 45 passed.
+- Reading: 8 of 10 readable photos read exactly, the same as before the fixes.
+- Rules, end to end: **26/26 fields** (95% interval 87–100%), **11/15 decisions** (48–89%), **5/11 statuses** (21–72%).
+- Compared with the first Mac run (22/22 fields, 11/13 decisions, 5/11 statuses): every value is still read correctly, including the two new receipt fields. The tax amount was extracted on both receipts, which suggests the look-alike fix worked for the Cyrillic `TAX`, but without the full report this is an inference, not a check. The status score did not move, as expected: the fixes did not touch the confidence cut-off, which causes the over-flagging. There are two more decision mismatches than before, and both new decisions are the receipt arithmetic checks. They are probably being held for review because the receipt values were flagged as low confidence; the full report would confirm it.
+- Speed: 11 photos took 4.101 seconds the first time and 0.022 seconds from the cache (11/11 hits).
+- **The Swift helper cache works on a real Mac:** a new Python process reused the compiled helper instead of compiling it again.
+- **Correction to how mistakes were attributed.** The benchmark put 3 of the 10 mismatches down to misread text and 7 to correct text with low confidence. That split is not reliable. The rule then in use blamed misreading whenever a photo had *any* wrong character, even a harmless one like the extra space Apple Vision puts in dates, which the profiles remove. Since all 26 values were right, the misreads probably changed nothing. The benchmark now finds the cause directly. It reruns the rules on the engine's own text with every line fully trusted: if the check comes out right, confidence caused the mistake; if it is still wrong, the text did. A simulation confirmed the new rule works. Tesseract's confidences were halved, and all 19 resulting mistakes were blamed on confidence, including on the French label with a real misread that the old rule would have blamed on the text. **The Mac numbers need rerunning with the new rule.** If all 10 come out as confidence, the over-flagging on the Mac is entirely a cut-off problem.
 
 ## Research and alternatives
 

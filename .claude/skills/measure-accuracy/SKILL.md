@@ -33,11 +33,11 @@ Add `--json` to keep the full results. Record the engine version, operating syst
 
 ## 3. Read the report
 
-The benchmark runs the same rules twice: once on the true text and once on what the engine actually read. That lets it say where each wrong answer came from:
+The benchmark runs the same rules three times: on the true text, on the engine's text with every line fully trusted, and on the engine's text with its own confidence. Each wrong answer is blamed on the first run where it goes wrong:
 
 - **Rules**: wrong even on perfect text. The profile or the rule code needs fixing.
-- **Misread text**: right on perfect text, wrong after reading. The engine, the photo or the language settings are the cause.
-- **Correct text with low reported confidence**: every character was read correctly, but the engine's confidence sent the photo to review. The review cut-off, not the reading, is the cause.
+- **Misread text**: right on perfect text, but wrong on the engine's text even when it is fully trusted. The engine, the photo or the language settings are the cause.
+- **Correct text with low reported confidence**: right on the engine's text when it is fully trusted, so only the engine's confidence changed the outcome, usually by sending the photo to review. The review cut-off, not the reading, is the cause. A photo can land here even with a harmless misread elsewhere on it.
 
 The **line confidence** section shows, for each confidence level, how often lines were actually read exactly, and how many lines each cut-off would keep. Look for:
 
