@@ -1,31 +1,90 @@
-# LocalVision handoff
+# LocalVision lab notebook
 
-## Product and decisions
+This is the project's memory: what was decided and why, what was measured and how well it held up, and what is still unknown. Add new entries with a date. Leave old results in place, even when later work replaces them, so anyone can see how the project got here.
 
-FieldImprint is the GitHub project name. The app, Python package and CLI use LocalVision. A Swift helper runs `VNRecognizeTextRequest` on Mac. A local Tesseract backend makes the same workflow testable on Linux and other supported systems. Both return evidence with recognized lines, confidence where available, and normalized coordinates relative to the displayed image. Coordinate conversion accounts for EXIF and the corrective rotation. The rule interpreter can run independently from OCR.
+## Where things stand
 
-The current browser layout puts the photo in the center, with the photo library and findings on either side. **Show least certain text** takes the user to the lowest-confidence line in a text-only review and highlights its source on the photo.
+LocalVision works end to end on synthetic photos, on both engines, with every answer traceable to the photo. It has **not yet been tested on real-world photos**, so nobody knows yet how accurate it is in practice.
 
-The original reference was examined read-only. It used Swift for accurate recognition, Python for batching and decision rules, and SQLite for caching. Its output discarded positions and OCR confidence, its cache used item IDs, and scanning for both percentage orders and taking the largest match could assign a neighboring percentage to wool. LocalVision keys its OCR cache by image bytes and engine settings, keeps OCR evidence, and requires a consistent association between adjacent labels and numbers. With competing interpretations it records uncertainty for review. The private implementation, assets and data were excluded from the new repository.
+| Question | Short answer | Evidence |
+| --- | --- | --- |
+| Does it read clean printed text? | Yes, on synthetic photos. | Tesseract: 1 wrong character in 558. Apple Vision: 3 in 558. |
+| Do the rules pick the right values? | Yes, on these 11 photos. | 22/22 fields with perfect text, on both engines. |
+| Does it send the right photos to review? | On Tesseract, yes. **On Apple Vision, no: it over-flags.** | Apple Vision: only 5 of 11 photos got the expected status; 6 clear photos went to review. |
+| How sure can we be? | Not very. | 11 synthetic photos means even a perfect score only shows the true rate is probably above roughly 74–85%. |
+
+The most important open problem is the Apple Vision review rate. On the Mac, which is the main platform, most correct readings are sent to manual review, because the confidence cut-off (0.60) was chosen by hand and never tuned for how Apple Vision reports confidence.
+
+## Decisions and why
+
+**Two names.** The GitHub repository is FieldImprint. The app, Python package and command are LocalVision. A search found 27 GitHub repositories with "LocalVision" in the name (nine exact matches) and none for FieldImprint on GitHub, PyPI or npm, so the repository took the rarer name. The app was not renamed. This split confuses readers and should be settled before any public release; that choice belongs to the owner.
+
+**Two OCR engines.** On a Mac, a small Swift helper calls Apple Vision's `VNRecognizeTextRequest`. Everywhere else, and optionally on a Mac, Tesseract does the same job. Both return each line with its text, a confidence and a box measured relative to the photo as displayed. Boxes account for the photo's EXIF rotation and any extra turn the engine needed, so a highlight always lands on the right spot of the original photo. The newer Apple document-recognition API (macOS 26 and later) was not used because the older API works on older Macs.
+
+**Language correction off on Apple Vision.** Apple's dictionary correction can "fix" serial numbers into words, so it is turned off to keep identifiers as printed.
+
+**Rules separate from reading.** The rules only ever see lines of text. That means a new profile can be applied to old photos without reading them again, and the rules can be tested on perfect transcripts to tell rule mistakes apart from reading mistakes.
+
+**Cache by content, not by name.** OCR results are stored under a fingerprint of the image bytes plus the engine, its version and its language settings. The same photo under a different name is not read twice; a changed engine or language reads it again.
+
+**Doubt goes to review.** If a percentage could belong to two different labels, or a keyword only roughly matches, the result goes to review with a reason instead of picking one.
+
+**Lessons from the private reference version.** An earlier private implementation was examined read-only and nothing was copied from it. It used Swift for recognition, Python for batches and rules, and SQLite for caching, which this project keeps. It also discarded positions and confidence, cached by item ID instead of image content, and could give wool the percentage that belonged to its neighbor by scanning both orders and taking the largest match. LocalVision fixes each of those.
+
+**License.** MIT for the original code and the synthetic demo photos. Apple's frameworks and Tesseract are installed separately. Apache-2.0 was considered for its explicit patent grant.
+
+## Results
+
+### Before the first release (recorded by the previous assistant)
+
+**The test set.** 11 synthetic photos with known text and expected answers, plus separate checks for a corrupt file and a truncated file. They include a sideways receipt, a deliberately defocused label, French text, spelling variants, inventory look-ups, and both clear and ambiguous fiber percentages. All were generated by `tools/generate_demo_images.py` in one font (DejaVu Sans), and the bundled profiles were written while looking at these same photos.
+
+**Tesseract 5.5 on Linux** (French, then English):
+- Reading: 9 of 10 readable photos read exactly. 1 wrong character in 558 and 1 wrong word in 84; it read `Arôme` as `Aréme`. With the defocused photo included: 31/588 characters and 5/88 words wrong. With English listed first, it also dropped the accent in `PÉTILLANTE`.
+- Rules: all 22 field checks, 13 decision checks and 11 status checks passed, both on perfect text and end to end.
+- The sideways receipt was correctly turned 270°. The defocused photo went to review. The corrupt and truncated files failed with clear reasons.
+- Speed: about 5.4 seconds for the first pass over 11 photos, about 0.03 seconds when cached, with all text and positions preserved.
+
+**A 200-photo folder test** (Tesseract): the 100 exact keyword examples were accepted, the 50 misspelled ones were flagged for review, and the 50 unrelated photos were left empty. First pass 27.2 seconds, cached pass 0.53 seconds. Downloading public images through the cloud network proxy also worked, with TLS checked against the original host name.
+
+**Apple Vision on a real Mac** (Apple silicon, macOS 15.5, Python 3.9.6, `--language en-US --language fr-FR`):
+- Reading: 8 of 10 readable photos read exactly. 3/558 characters and 5/84 words wrong. It read the French accents correctly, but inserted spaces inside a date and a lot code, and read the `X` in `TAX` as a look-alike Cyrillic letter. The profiles removed the extra spaces during extraction and kept the original text as evidence.
+- Orientation: the first Mac run trusted Apple's reported rotation and got it wrong even when the words were right. The helper now works out the rotation from where the words sit, and the benchmark confirmed 270° for the sideways receipt and 0° for the others.
+- Rules: 22/22 fields and 11/13 decisions matched. **Only 5 of 11 statuses matched.** Six clearly legible photos went to review because Apple Vision gave some correctly read values a low confidence; two of those also held their inventory decisions for review. The ambiguous fiber label and the defocused label were correctly flagged. Both broken files failed with clear reasons.
+- Speed: 3.42 seconds cold for 11 photos, 0.023 seconds cached, with all text and positions kept. The browser was tested on the Mac (photo display, Apple OCR, review, CSV and JSON export); clicking through the interface was tested separately in Chromium on Linux.
+- The project stays compatible with Python 3.9 so the Python that comes with Apple's Command Line Tools can run it.
+
+### 2026-12-11 — independent audit and reproduction
+
+- **Reproduced the Tesseract results exactly** with Tesseract 5.3.4 (not 5.5) on Linux: the same 1/558 and 31/588 character errors, the same 22/22, 13/13 and 11/11 checks, 5.1 seconds cold and 0.02 seconds cached. The earlier record is trustworthy.
+- **Added three measurements to `tools/benchmark.py`:**
+  1. 95% Wilson intervals on every score. The perfect Tesseract scores become 22/22 fields (85–100%), 13/13 decisions (77–100%) and 11/11 statuses (74–100%).
+  2. A cause for every wrong end-to-end check: *rules* (wrong even on perfect text), *misread text*, or *correct text with low reported confidence*. Tesseract had none of each. On the Mac, the previous results suggest most errors will land in the third group; this has not been run yet.
+  3. Confidence calibration for recognized lines: how often lines at each confidence level were actually read exactly, and how many lines a given cut-off would keep. Tesseract: 34 of 35 lines exact, 31 distinct confidence values, calibration error 0.043. The one misread line (`Aréme citron`) still scored above 0.90, so no cut-off between 0 and 0.90 would have caught it.
+- **Found these problems** (each reproduced with the bundled profiles; none fixed yet):
+  - The `contains` decision is case-sensitive although the field pattern is not. `INGREDIENTS: oats, FLAX` fails "Lists flax".
+  - `contains` also passes `no flax`, `flaxseed oil` and `May contain flax`. For allergen-style checks that is a safety issue, not just a wording one.
+  - A receipt whose subtotal and tax do not add up to its total passes without comment.
+  - Misreading one digit of a serial number produces a confident "fail" against the inventory, not a review.
+  - Error messages for undecodable files include the private storage folder path, which is then saved in the history and exports.
+  - The default "low confidence" cut-off is 0.60 for profiles but 0.65 for text-only scans, with no recorded reason for either.
+  - There are no automated tests for the web server's security checks (host and origin validation).
+  - The Swift helper is compiled again every time the app starts.
+
+See `docs/audit-2026-12.md` for the full audit and the proposed research plan.
 
 ## Research and alternatives
 
-- Apple Vision exposes accurate and fast OCR, selectable language handling, confidence, and normalized positions. Its newer document API can recognize document structure on macOS 26 or later. This implementation uses the established text-recognition API, which works across older macOS versions. [Text recognition](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) · [Recognized text](https://developer.apple.com/documentation/vision/vnrecognizedtext) · [Document recognition](https://developer.apple.com/documentation/vision/recognizedocumentsrequest)
-- Python and Swift wrappers already make Apple Vision usable from scripts, and an existing project includes a web UI. For cross-platform OCR, both Tesseract and its Python wrapper are mature choices. [ocrmac](https://github.com/straussmaximilian/ocrmac) · [apple-ocr](https://github.com/louisbrulenaudet/apple-ocr) · [Apple-Vision-OCR](https://github.com/Junseung0526/Apple-Vision-OCR) · [Tesseract](https://github.com/tesseract-ocr/tesseract) · [pytesseract](https://github.com/madmaze/pytesseract)
-- Document tools go further on PDFs, page layout and table structure, invoice templates, and searchable archives. LocalVision's smaller scope suits mixed folders of photographs where someone needs to inspect why a few fields or decisions appeared. [Docling](https://github.com/docling-project/docling) · [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) · [invoice2data](https://github.com/invoice-x/invoice2data) · [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) · [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF)
-- A coding assistant can write and test profiles against known text, then the computer can run those profiles over future batches. Try it on maintenance tags, archive envelopes, shelf labels, and inventory intake. A future assistant skill could teach the existing CLI and Python API. An MCP server could expose scoped scan, review and export calls after there's demand. Optional AI interpretation would belong behind the interpretation interface and require clear opt-in. [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
-- A preliminary search found 27 GitHub repositories with LocalVision in the name, including nine exact case-insensitive matches. FieldImprint had no exact GitHub, PyPI or npm match at the time of the screen and was chosen for the GitHub repository. The project uses MIT for the original code and synthetic assets. Apple frameworks and Tesseract are system dependencies installed separately. Apache-2.0 was considered for its express patent grant. [LocalVision search](https://github.com/search?q=LocalVision+in%3Aname&type=repositories) · [FieldImprint search](https://github.com/search?q=FieldImprint+in%3Aname&type=repositories) · [MIT](https://spdx.org/licenses/MIT.html) · [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
+- **Apple Vision** offers accurate and fast modes, language selection, per-line confidence and normalized positions. Its newer document API recognizes structure on macOS 26 and later. [Text recognition](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) · [Recognized text](https://developer.apple.com/documentation/vision/vnrecognizedtext) · [Document recognition](https://developer.apple.com/documentation/vision/recognizedocumentsrequest)
+- **Existing wrappers** already make Apple Vision usable from scripts, and one includes a web interface. Tesseract and its Python wrapper are the mature cross-platform choice. [ocrmac](https://github.com/straussmaximilian/ocrmac) · [apple-ocr](https://github.com/louisbrulenaudet/apple-ocr) · [Apple-Vision-OCR](https://github.com/Junseung0526/Apple-Vision-OCR) · [Tesseract](https://github.com/tesseract-ocr/tesseract) · [pytesseract](https://github.com/madmaze/pytesseract)
+- **Larger document tools** go further with PDFs, page layout, tables, invoice templates and searchable archives. LocalVision's narrower aim is mixed folders of photos where someone needs to see why a value or decision appeared. [Docling](https://github.com/docling-project/docling) · [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) · [invoice2data](https://github.com/invoice-x/invoice2data) · [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) · [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF)
+- **Assistants and LocalVision.** An assistant can write a profile and test it on known text; the computer can then run that profile on every future batch without the assistant. Good first uses: maintenance tags, archive envelopes, shelf labels, inventory intake. The guides in `.claude/skills/` are a first step. An MCP server offering scan, review and export could follow if people ask for it. Any optional AI interpretation would sit behind the rules interface and need a clear opt-in. [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+- **Names and licenses.** [LocalVision search](https://github.com/search?q=LocalVision+in%3Aname&type=repositories) · [FieldImprint search](https://github.com/search?q=FieldImprint+in%3Aname&type=repositories) · [MIT](https://spdx.org/licenses/MIT.html) · [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
 
-## Verification
+## Open questions
 
-The synthetic dataset contains 11 photos with ground truth and a distinct malformed-file check. It includes a sideways receipt, a defocused photo, French text, spelling variants, inventory comparisons, and adjacent and ambiguous percentages.
-
-On Linux, Tesseract 5.5 with French followed by English yielded 9 exact transcripts among 10 readable images. It made 1 character edit across 558 reference characters and 1 word edit across 84 reference words on those readable files. It read `Arôme` as `Aréme`. Including the defocused example, the rates were 31/588 character edits and 5/88 word edits. With English first, there was also a missing accent in `PÉTILLANTE`. The rules passed all 22 field, 13 decision and 11 status checks both on the known words and end to end. The sideways receipt was correctly reported with a 270° corrective turn, and the defocused photo went to review. Malformed and truncated files produced failures with reasons. The first 11 scans took about 5.4 seconds. The cached pass took about 0.03 seconds, with all OCR text and positions preserved.
-
-A separate 200-image folder experiment accepted the 100 exact keyword examples, flagged 50 fuzzy spelling matches for review, and left the field empty on the 50 unrelated images. The first pass took 27.2 seconds and the cached pass took 0.53 seconds. Public image retrieval was exercised through the Cloud network proxy, with the original URL host used for TLS verification.
-
-On a real Apple silicon Mac running macOS 15.5 with Python 3.9.6, Apple Vision completed the same benchmark with `--backend apple --language en-US --language fr-FR`. It returned 8 exact transcripts for the 10 readable images, with 3/558 character edits and 5/84 word edits. It correctly read the French accents, inserted spaces in a date and a lot code, and substituted a Cyrillic lookalike in `TAX`. The profiles normalized the date and code during extraction and retained the original evidence. The first Mac run also selected the wrong reported rotation, even when the words were right. The revised helper uses text geometry to infer the physical correction and mapped the sideways receipt back to its original image. The benchmark confirmed 270° on that photo and 0° on the upright ones.
-
-On that Mac, 22/22 field checks and 11/13 decision checks matched expectations. Five of eleven scan statuses matched the baseline. Six legible photos went to review because Vision gave specific recognized values low confidence. Two of those held inventory comparisons for review. The rules preserved confidence as reported by Vision rather than raising it for correctly read samples. The ambiguous fiber layout and defocused label were both flagged. Both corrupt inputs failed with clear reasons. The 11 Apple scans took 3.42 seconds cold and 0.023 seconds cached. All 11 cached scans kept their OCR text and positions. The Mac loopback web test also exercised image display, native OCR, review, CSV and JSON. Chromium browser interaction was verified separately in Linux.
-
-These are small synthetic experiments. More validation is needed on mixed layouts, handwriting, heavy perspective distortion, different scripts and real production photos. A larger labeled set could help choose per-profile confidence thresholds without weakening review. The owner reconnected their Mac for testing, and the prototype keeps Python 3.9 compatibility so the installed Command Line Tools Python can run it.
+1. **How accurate is it on real photos?** Every number above comes from 11 synthetic photos in one font, checked with profiles written for those same photos. The next step is a held-out set of real photos the profiles have never seen.
+2. **What confidence cut-off should Apple Vision use?** Run the new calibration report on the Mac. If Apple's confidence takes only a few distinct values, a single cut-off may not be enough and another signal (agreement between engines, check digits, arithmetic) may be needed.
+3. **Should the rules use positions?** Boxes are stored but the rules only read flattened text. Using layout could resolve the "ambiguous" fiber label, which a person resolves at a glance.
+4. **Which name ships?** FieldImprint or LocalVision, for everything. The owner decides.
+5. **Not yet tested at all:** handwriting, strong perspective, curved labels, non-Latin scripts, glare, low resolution, and real production photos.

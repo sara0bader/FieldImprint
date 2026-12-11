@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import unicodedata
 from pathlib import Path
 from statistics import median
@@ -66,11 +67,106 @@ def check_interpretation(case: dict, result: dict, config: dict, *, transcript_o
     }
 
 
+def wilson_interval(correct: int, total: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Wilson score interval for a proportion. It stays sensible at 0/n and n/n."""
+    if total == 0:
+        return None
+    rate = correct / total
+    denominator = 1 + z * z / total
+    centre = (rate + z * z / (2 * total)) / denominator
+    half = z * math.sqrt(rate * (1 - rate) / total + z * z / (4 * total * total)) / denominator
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def attribute_errors(case: dict, transcript_only: dict, end_to_end: dict, character_edits: int) -> dict:
+    """Say why each end-to-end check was wrong.
+
+    The same rules run twice: once on the true transcript and once on what the engine read.
+    - extraction: the rules are wrong even on perfect text.
+    - ocr_text: the rules work on perfect text, but the engine misread characters.
+    - ocr_confidence: the engine read every character correctly, but its reported
+      confidence changed the outcome (usually by sending the photo to review).
+    """
+    def pairs(report):
+        return [*report["field_checks"], *report["decisions"], report["status"]]
+
+    causes = {"correct": 0, "extraction": 0, "ocr_text": 0, "ocr_confidence": 0}
+    for known, observed in zip(pairs(transcript_only), pairs(end_to_end)):
+        if observed["expected"] == observed["actual"]:
+            causes["correct"] += 1
+        elif known["expected"] != known["actual"]:
+            causes["extraction"] += 1
+        elif character_edits:
+            causes["ocr_text"] += 1
+        else:
+            causes["ocr_confidence"] += 1
+    return causes
+
+
+def _line_key(text: str) -> str:
+    return normalize_text(text)
+
+
+def confidence_calibration(cases: list[dict], results: list[dict],
+                           thresholds=(0.0, 0.3, 0.5, 0.6, 0.65, 0.8, 0.9, 0.95)) -> dict:
+    """Compare each recognized line's reported confidence with whether it was read exactly.
+
+    A line counts as correct when it matches one of the reference lines exactly after
+    whitespace normalization. Missed reference lines are not counted here: this measures
+    whether the confidence of what was read can be trusted, not how much was read.
+    """
+    observations = []
+    for case, result in zip(cases, results):
+        reference = {_line_key(line) for line in case["expected_text"].splitlines()}
+        for line in result["lines"]:
+            if line["confidence"] is None or not line["text"].strip():
+                continue
+            observations.append((float(line["confidence"]), _line_key(line["text"]) in reference))
+    if not observations:
+        return {"lines": 0}
+
+    bins = []
+    for index in range(10):
+        low, high = index / 10, (index + 1) / 10
+        members = [(score, ok) for score, ok in observations
+                   if low <= score < high or (index == 9 and score == 1.0)]
+        if members:
+            bins.append({
+                "range": [low, high],
+                "lines": len(members),
+                "mean_confidence": sum(score for score, _ in members) / len(members),
+                "accuracy": sum(ok for _, ok in members) / len(members),
+            })
+    total = len(observations)
+    expected_calibration_error = sum(
+        item["lines"] / total * abs(item["accuracy"] - item["mean_confidence"]) for item in bins
+    )
+    risk_coverage = []
+    for threshold in thresholds:
+        accepted = [ok for score, ok in observations if score >= threshold]
+        risk_coverage.append({
+            "threshold": threshold,
+            "coverage": len(accepted) / total,
+            "accepted": len(accepted),
+            "errors": len(accepted) - sum(accepted),
+        })
+    return {
+        "lines": total,
+        "correct_lines": sum(ok for _, ok in observations),
+        "distinct_confidences": len({round(score, 4) for score, _ in observations}),
+        "expected_calibration_error": expected_calibration_error,
+        "bins": bins,
+        "risk_coverage": risk_coverage,
+    }
+
+
 def summarize_checks(reports: list[dict]) -> dict:
     def tally(checks):
+        correct = sum(check["expected"] == check["actual"] for check in checks)
         return {
-            "correct": sum(check["expected"] == check["actual"] for check in checks),
+            "correct": correct,
             "total": len(checks),
+            "interval_95": wilson_interval(correct, len(checks)),
         }
 
     return {
@@ -120,14 +216,18 @@ def run_benchmark(backend: str, languages: tuple[str, ...]) -> dict:
         transcription = tuple(OCRLine(line, 1.0) for line in case["expected_text"].splitlines())
         rules_result = interpret(transcription, Ruleset.from_dict(profile))
         rules_result["status"] = "review" if rules_result["needs_review"] else "ok"
+        ocr_scores = recognition_scores(case["expected_text"], result["text"])
+        end_to_end = check_interpretation(case, result, profile, transcript_only=False)
+        transcript_only = check_interpretation(case, rules_result, profile, transcript_only=True)
         reports.append({
             "case": case["id"],
             "intentionally_unreadable": case.get("intentionally_unreadable", False),
-            "ocr": recognition_scores(case["expected_text"], result["text"]),
+            "ocr": ocr_scores,
             "ocr_text": result["text"],
             "expected_text": case["expected_text"],
-            "end_to_end": check_interpretation(case, result, profile, transcript_only=False),
-            "transcript_only": check_interpretation(case, rules_result, profile, transcript_only=True),
+            "end_to_end": end_to_end,
+            "transcript_only": transcript_only,
+            "error_causes": attribute_errors(case, transcript_only, end_to_end, ocr_scores["character_edits"]),
             "orientation": result["orientation"],
             "cold_seconds": round(cold_elapsed, 6),
             "warm_seconds": round(warm_elapsed, 6),
@@ -146,6 +246,11 @@ def run_benchmark(backend: str, languages: tuple[str, ...]) -> dict:
         "ocr_readable_cases": summarize_ocr([row for row in reports if not row["intentionally_unreadable"]]),
         "end_to_end": summarize_checks([report["end_to_end"] for report in reports]),
         "transcript_only": summarize_checks([report["transcript_only"] for report in reports]),
+        "error_causes": {
+            cause: sum(report["error_causes"][cause] for report in reports)
+            for cause in ("correct", "extraction", "ocr_text", "ocr_confidence")
+        },
+        "confidence_calibration": confidence_calibration(cases, [result for result, _ in cold]),
         "timing": {
             "cold_total_seconds": round(sum(time for _, time in cold), 3),
             "warm_total_seconds": round(sum(time for _, time in warm), 3),
@@ -163,6 +268,13 @@ def run_benchmark(backend: str, languages: tuple[str, ...]) -> dict:
     }
 
 
+def _interval_text(interval) -> str:
+    if interval is None:
+        return ""
+    low, high = interval
+    return f" (95% CI {low:.0%}–{high:.0%})"
+
+
 def print_report(report: dict) -> None:
     print(f"{report['engine']} · {report['case_count']} synthetic images")
     if report["language_options"]:
@@ -175,8 +287,30 @@ def print_report(report: dict) -> None:
               f"Exact transcripts {ocr['exact_transcripts']}/{ocr['case_count']}")
     for title, key in (("Rules on known text", "transcript_only"), ("OCR and rules", "end_to_end")):
         scores = report[key]
-        summary = ", ".join(f"{score['correct']}/{score['total']} {label}" for label, score in scores.items())
+        summary = ", ".join(
+            f"{score['correct']}/{score['total']} {label}{_interval_text(score['interval_95'])}"
+            for label, score in scores.items()
+        )
         print(f"{title} · {summary}")
+    causes = report["error_causes"]
+    wrong = sum(count for cause, count in causes.items() if cause != "correct")
+    print(f"Why end-to-end checks were wrong · {wrong} wrong: "
+          f"{causes['extraction']} rules (wrong even on perfect text), "
+          f"{causes['ocr_text']} misread text, "
+          f"{causes['ocr_confidence']} correct text with low reported confidence")
+    calibration = report["confidence_calibration"]
+    if calibration["lines"]:
+        print(f"Line confidence · {calibration['correct_lines']}/{calibration['lines']} recognized lines exact · "
+              f"{calibration['distinct_confidences']} distinct confidence values · "
+              f"calibration error {calibration['expected_calibration_error']:.3f}")
+        for item in calibration["bins"]:
+            low, high = item["range"]
+            print(f"  confidence {low:.1f}–{high:.1f} · {item['lines']} lines · "
+                  f"mean {item['mean_confidence']:.2f} · actually exact {item['accuracy']:.0%}")
+        print("  If review required at least this confidence:")
+        for item in calibration["risk_coverage"]:
+            print(f"    ≥ {item['threshold']:.2f} · keeps {item['coverage']:.0%} of lines "
+                  f"({item['accepted']}) · {item['errors']} wrong among them")
     timing = report["timing"]
     print(f"Cold {timing['cold_total_seconds']:.3f}s total · Warm {timing['warm_total_seconds']:.3f}s total")
     cache = report["cache"]
