@@ -112,6 +112,21 @@ Run by the owner at commit 257f291: Apple silicon (arm64), macOS 15.5, Python 3.
 - Speed: 3.888 seconds cold, 0.026 seconds cached, 11/11 cache hits. The truncated-file error now reads `Apple Vision OCR failed: ImageIO could not decode the image.`, with no folder path.
 - **Benchmark addition after this run:** a table that replays the rules on the same readings at several cut-offs. For each one it counts the photos handled without a person and how many of those would be wrong. It needs one more Mac run to fill in. On Tesseract it shows 8/11 handled with none wrong at every cut-off up to 0.90.
 
+### 2026-12-11 — Apple Vision cut-off comparison (owner's Mac)
+
+Run by the owner at commit 18faf03: Apple silicon, macOS 15.5, `--language en-US --language fr-FR`. All 26 values were right. The rules were replayed on the same readings at each cut-off; a photo goes to review when a value's confidence is below the cut-off.
+
+| Cut-off | What it means for Apple Vision | Handled without a person | Wrong among those | Statuses as expected | Decisions as expected |
+| --- | --- | --- | --- | --- | --- |
+| 0.60 (current), up to 0.95 | Review anything below full confidence | 2/11 | 0 | 5/11 | 11/15 |
+| 0.50 | Review only Apple's lowest level | 5/11 | 0 | 8/11 | 13/15 |
+| 0.30 or 0 | Confidence never sends a photo to review | 8/11 | 0 | 11/11 | 15/15 |
+
+- Reviewing only the lowest level cuts needless reviews from 6 photos to 3. Ignoring confidence removes them all, matching Tesseract (8/11 handled, the other 3 being the photos that should be reviewed).
+- **None of the photos handled automatically was wrong at any cut-off, but the samples are tiny.** 0 wrong out of 5 still allows an error rate of up to 43%, and 0 out of 8 up to 32% (95% intervals). The previous run showed that all three of Apple's misreads were on lines below full confidence. They were harmless here only because the profiles already correct extra spaces and look-alike letters. A misread digit on such a line would be accepted silently if confidence is ignored, unless another check (arithmetic, a saved record, a required format) caught it.
+- **A cut-off of exactly 0.30 is fragile.** Apple reports its lowest level as a 32-bit number that becomes 0.30000001, which is why "below 0.30" flags nothing. A real setting should sit between Apple's levels: 0.4 to review only the lowest level, or 0 to switch the confidence check off.
+- Nothing has been changed yet. Which option to use is the owner's decision, because it changes which photos people are asked to check.
+
 ## Research and alternatives
 
 - **Apple Vision** offers accurate and fast modes, language selection, per-line confidence and normalized positions. Its newer document API recognizes structure on macOS 26 and later. [Text recognition](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) · [Recognized text](https://developer.apple.com/documentation/vision/vnrecognizedtext) · [Document recognition](https://developer.apple.com/documentation/vision/recognizedocumentsrequest)
