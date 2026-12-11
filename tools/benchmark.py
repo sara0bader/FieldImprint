@@ -168,6 +168,44 @@ def confidence_calibration(cases: list[dict], results: list[dict],
     }
 
 
+def review_cutoffs(cases: list[dict], results: list[dict], profiles: dict,
+                   thresholds=(0.0, 0.3, 0.5, 0.6, 0.8, 0.9, 0.95)) -> list[dict]:
+    """Replay the rules on what the engine read, once per review cut-off.
+
+    For each cut-off this counts the photos LocalVision would handle without a person
+    (status ok), and how many of those would be wrong: a wrong value or decision, or a
+    photo that should have gone to review. That second number is the risk of the cut-off.
+    The same stored reading is reused, so only the cut-off changes.
+    """
+    rows = []
+    for threshold in thresholds:
+        automatic = automatic_wrong = statuses = decisions = decision_total = 0
+        for case, result in zip(cases, results):
+            profile = {**profiles[case["profile"]], "minimum_confidence": threshold}
+            replay = interpret(result["lines"], Ruleset.from_dict(profile))
+            replay["status"] = "failed" if result["status"] == "failed" else (
+                "review" if replay["needs_review"] else "ok")
+            checks = check_interpretation(case, replay, profile, transcript_only=False)
+            statuses += checks["status"]["expected"] == checks["status"]["actual"]
+            decisions += sum(check["expected"] == check["actual"] for check in checks["decisions"])
+            decision_total += len(checks["decisions"])
+            if replay["status"] == "ok":
+                automatic += 1
+                wrong = any(check["expected"] != check["actual"]
+                            for check in [*checks["field_checks"], *checks["decisions"], checks["status"]])
+                automatic_wrong += wrong
+        rows.append({
+            "threshold": threshold,
+            "automatic": automatic,
+            "automatic_wrong": automatic_wrong,
+            "statuses_correct": statuses,
+            "decisions_correct": decisions,
+            "decisions_total": decision_total,
+            "photos": len(cases),
+        })
+    return rows
+
+
 def summarize_checks(reports: list[dict]) -> dict:
     def tally(checks):
         correct = sum(check["expected"] == check["actual"] for check in checks)
@@ -269,6 +307,7 @@ def run_benchmark(backend: str, languages: tuple[str, ...]) -> dict:
             for cause in ("correct", "extraction", "ocr_text", "ocr_confidence")
         },
         "confidence_calibration": confidence_calibration(cases, [result for result, _ in cold]),
+        "review_cutoffs": review_cutoffs(cases, [result for result, _ in cold], profiles),
         "timing": {
             "cold_total_seconds": round(sum(time for _, time in cold), 3),
             "warm_total_seconds": round(sum(time for _, time in warm), 3),
@@ -331,6 +370,12 @@ def print_report(report: dict) -> None:
                   f"({item['accepted']}) · {item['errors']} wrong among them")
     timing = report["timing"]
     print(f"Cold {timing['cold_total_seconds']:.3f}s total · Warm {timing['warm_total_seconds']:.3f}s total")
+    print("Review cut-off compared on the same readings (a photo goes to review when a value's "
+          "confidence is below the cut-off):")
+    for row in report["review_cutoffs"]:
+        print(f"  below {row['threshold']:.2f} · {row['automatic']}/{row['photos']} photos handled without a person · "
+              f"{row['automatic_wrong']} of those wrong · {row['statuses_correct']}/{row['photos']} statuses and "
+              f"{row['decisions_correct']}/{row['decisions_total']} decisions as expected")
     cache = report["cache"]
     print(f"Cache hits {cache['cold_hits']} cold and {cache['warm_hits']} warm · "
           f"{cache['preserved_ocr']}/{report['case_count']} retries preserved OCR data")

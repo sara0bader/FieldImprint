@@ -61,5 +61,25 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(report["risk_coverage"][1], {"threshold": 0.5, "coverage": 2 / 3, "accepted": 2, "errors": 1})
 
 
+class CutoffTests(unittest.TestCase):
+    def test_lower_cutoffs_handle_more_photos_and_count_their_mistakes(self):
+        profile = {"name": "Serial", "fields": [
+            {"name": "serial", "type": "regex", "pattern": r"SERIAL: (\S+)", "required": True}]}
+        cases = [
+            {"profile": "p", "expected_fields": {"serial": "A1"}, "expected_decisions": {}, "expected_status": "ok"},
+            {"profile": "p", "expected_fields": {"serial": "B2"}, "expected_decisions": {}, "expected_status": "ok"},
+        ]
+        results = [
+            {"status": "review", "lines": [{"text": "SERIAL: A1", "confidence": 0.5}]},
+            # A misread that the engine was unsure about.
+            {"status": "review", "lines": [{"text": "SERIAL: B7", "confidence": 0.3}]},
+        ]
+        rows = {row["threshold"]: row for row in benchmark.review_cutoffs(
+            cases, results, {"p": profile}, thresholds=(0.0, 0.4, 0.6))}
+        self.assertEqual((rows[0.6]["automatic"], rows[0.6]["automatic_wrong"]), (0, 0))
+        self.assertEqual((rows[0.4]["automatic"], rows[0.4]["automatic_wrong"]), (1, 0))
+        self.assertEqual((rows[0.0]["automatic"], rows[0.0]["automatic_wrong"]), (2, 1))
+
+
 if __name__ == "__main__":
     unittest.main()
