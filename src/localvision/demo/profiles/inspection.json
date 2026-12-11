@@ -1,0 +1,27 @@
+{
+  "name": "Maintenance keywords",
+  "fields": [
+    {
+      "name": "calibration",
+      "type": "keyword",
+      "keywords": ["calibration"],
+      "threshold": 0.88,
+      "required": true
+    },
+    {
+      "name": "color",
+      "type": "keyword",
+      "keywords": ["color", "colour"],
+      "threshold": 1.0,
+      "required": true
+    }
+  ],
+  "decisions": [
+    {
+      "name": "Route to calibration team",
+      "field": "calibration",
+      "operator": "eq",
+      "value": "calibration"
+    }
+  ]
+}

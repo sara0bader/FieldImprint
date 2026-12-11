@@ -1,0 +1,25 @@
+{
+  "name": "Fiber content",
+  "fields": [
+    {
+      "name": "wool_percent",
+      "type": "labeled_percentage",
+      "keywords": ["wool"],
+      "required": true
+    },
+    {
+      "name": "polyester_percent",
+      "type": "labeled_percentage",
+      "keywords": ["polyester"],
+      "required": true
+    }
+  ],
+  "decisions": [
+    {
+      "name": "At least 50% wool",
+      "field": "wool_percent",
+      "operator": "gte",
+      "value": 50
+    }
+  ]
+}

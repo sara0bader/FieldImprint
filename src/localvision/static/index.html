@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5f0">
+  <title>LocalVision</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="workbench.js" defer></script>
+</head>
+<body>
+  <header class="toolbar">
+    <h1 class="brand">LocalVision</h1>
+    <div class="toolbar-actions" aria-label="Photo actions" role="group">
+      <button type="button" class="button primary" id="choose-files"><span aria-hidden="true">+</span> Add photos</button>
+      <input type="file" id="file-input" accept="image/*,.heic,.heif,.tiff,.bmp" multiple hidden>
+      <button type="button" class="button plain" id="add-url">Add URL</button>
+    </div>
+    <div class="toolbar-actions rules-control">
+      <label class="profile-label" for="profile">Rules for new photos</label>
+      <select id="profile"><option value="text">Text only</option></select>
+      <button type="button" class="button plain" id="edit-rules">Custom rules</button>
+    </div>
+    <div class="toolbar-actions toolbar-end">
+      <button type="button" class="button plain" id="show-demos" aria-haspopup="dialog" hidden>Examples</button>
+      <a id="download-project" class="button plain" href="" hidden>Download project</a>
+      <details class="export-menu" id="export-menu">
+        <summary class="button muted-button">Export <span class="chevron" aria-hidden="true"></span></summary>
+        <div class="export-options"><a id="export-csv" href="api/export?format=csv">Download CSV</a><a id="export-json" href="api/export?format=json">Download JSON</a></div>
+      </details>
+    </div>
+  </header>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <main class="workspace" id="main">
+    <aside class="sidebar" aria-label="Photo library">
+      <div class="library-heading">
+        <h2>Photos <span id="result-count" class="count" hidden></span></h2>
+        <button type="button" class="button plain library-toggle" id="toggle-library" aria-expanded="false" aria-controls="library-content">Show photos <span class="chevron" aria-hidden="true"></span></button>
+      </div>
+      <div class="library-content" id="library-content">
+        <label class="search-box"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Search photos and text" aria-label="Search photos and text"></label>
+        <div class="filter-row" role="group" aria-label="Filter by result status">
+          <button type="button" class="filter" data-filter="" aria-pressed="true">All</button>
+          <button type="button" class="filter" data-filter="review" aria-pressed="false">Review</button>
+          <button type="button" class="filter" data-filter="failed" aria-pressed="false">Failed</button>
+        </div>
+        <ul id="history" class="history"></ul>
+        <p id="history-empty" class="quiet-message">Processed photos will appear here.</p>
+      </div>
+    </aside>
+
+    <section id="drop-zone" class="viewer" aria-label="Photo viewer">
+      <div class="empty-view" id="empty-view">
+        <h2>Drop photos here</h2>
+        <button type="button" class="text-button" id="open-sample" aria-haspopup="dialog">Open a sample</button>
+      </div>
+      <div id="result" class="result" hidden>
+        <header class="result-header">
+          <div class="photo-identity"><h2 id="selected-name"></h2><p id="selected-meta"></p></div>
+          <div class="photos-actions">
+            <button type="button" class="button square" id="prev-result" aria-label="Previous photo">←</button>
+            <button type="button" class="button square" id="next-result" aria-label="Next photo">→</button>
+          </div>
+        </header>
+        <div class="photo-viewport">
+          <div id="image-stage" class="image-stage" hidden><img id="image" alt=""><div id="boxes" class="boxes" aria-hidden="true"></div></div>
+          <p id="image-empty" class="quiet-message" hidden>Photo preview is unavailable.</p>
+        </div>
+        <div class="photo-bar">
+          <label class="toggle"><input id="show-boxes" type="checkbox"><span>Text boxes</span></label>
+          <a id="open-image" class="text-button" href="" target="_blank" rel="noopener" hidden>Open original</a>
+        </div>
+      </div>
+    </section>
+
+    <aside class="inspector" id="inspector" aria-label="Photo findings" hidden>
+      <div class="inspector-heading"><h2>Findings</h2><span id="selected-status" class="status"></span></div>
+      <div class="tab-list" role="tablist" aria-label="Result details">
+        <button type="button" class="tab" id="fields-tab" role="tab" aria-selected="true" aria-controls="fields-panel" data-tab="fields">Extracted fields</button>
+        <button type="button" class="tab" id="ocr-tab" role="tab" aria-selected="false" aria-controls="ocr-panel" tabindex="-1" data-tab="ocr">Recognized text</button>
+      </div>
+      <div id="fields-panel" class="tab-panel" role="tabpanel" aria-labelledby="fields-tab" tabindex="0">
+        <div id="result-errors"></div>
+        <dl id="fields" class="fields"></dl>
+        <p id="fields-empty" class="quiet-message" hidden></p>
+        <div id="decisions" class="decisions" hidden><h3>Decisions</h3><ul id="decision-list"></ul></div>
+      </div>
+      <div id="ocr-panel" class="tab-panel" role="tabpanel" aria-labelledby="ocr-tab" tabindex="0" hidden>
+        <div class="ocr-top"><p id="line-count"></p><button id="copy-text" class="text-button" type="button">Copy text</button></div>
+        <ol id="ocr-lines" class="ocr-lines"></ol>
+        <p id="ocr-empty" class="quiet-message" hidden>No text was recognized.</p>
+      </div>
+    </aside>
+  </main>
+  <footer class="status-bar"><span id="engine-location">Recognition runs on this computer</span><span id="engine">Local processing</span></footer>
+
+  <dialog id="demo-panel" class="dialog" aria-labelledby="demo-title">
+    <div class="dialog-title"><h2 id="demo-title">Example photos</h2><button class="button square" type="button" data-close="demo-panel" aria-label="Close">×</button></div>
+    <ul id="demo-gallery" class="demo-list" aria-busy="true"></ul>
+    <div class="dialog-actions"><button type="button" class="button muted-button" id="run-all" hidden>Run all examples</button></div>
+  </dialog>
+
+  <dialog id="rules-dialog" class="dialog" aria-labelledby="rules-title">
+    <form id="rules-form">
+      <div class="dialog-title"><h2 id="rules-title">Custom rules</h2><button class="button square" type="button" data-close="rules-dialog" aria-label="Close">×</button></div>
+      <p>Edit a JSON ruleset or import one from your computer. It applies to the next photos you add.</p>
+      <input id="rules-file" type="file" accept=".json,application/json" hidden>
+      <button id="import-rules" type="button" class="text-button">Import JSON file</button>
+      <textarea id="rules-json" aria-label="Ruleset JSON" rows="12" spellcheck="false" required></textarea>
+      <p id="rules-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="button muted-button" data-close="rules-dialog">Cancel</button><button class="button primary" type="submit">Use these rules</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="url-dialog" class="dialog" aria-labelledby="url-title">
+    <form id="url-form">
+      <div class="dialog-title"><h2 id="url-title">Add an image URL</h2><button class="button square" type="button" data-close="url-dialog" aria-label="Close">×</button></div>
+      <p>Enter a direct, public image URL you have permission to use.</p>
+      <label class="url-label" for="image-url">Image URL</label>
+      <input id="image-url" type="url" placeholder="https://example.com/photo.jpg" required>
+      <div class="dialog-actions"><button type="button" class="button muted-button" data-close="url-dialog">Cancel</button><button class="button primary" type="submit">Process photo</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

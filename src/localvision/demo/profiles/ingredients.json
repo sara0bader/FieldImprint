@@ -1,0 +1,26 @@
+{
+  "name": "Food ingredients",
+  "fields": [
+    {
+      "name": "ingredients",
+      "type": "regex",
+      "pattern": "\\bINGREDIENTS\\s*:\\s*([^\\n]+)",
+      "required": true
+    },
+    {
+      "name": "net_weight_g",
+      "type": "regex",
+      "pattern": "\\bNET WT\\s*:\\s*([0-9]+)\\s*g\\b",
+      "value_type": "integer",
+      "required": true
+    }
+  ],
+  "decisions": [
+    {
+      "name": "Lists flax",
+      "field": "ingredients",
+      "operator": "contains",
+      "value": "flax"
+    }
+  ]
+}

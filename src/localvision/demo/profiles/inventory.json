@@ -1,0 +1,41 @@
+{
+  "name": "Equipment inventory",
+  "fields": [
+    {
+      "name": "serial",
+      "type": "regex",
+      "pattern": "\\bSERIAL\\s*:\\s*([A-Z]{2}-[0-9]{6})\\b",
+      "required": true
+    },
+    {
+      "name": "model",
+      "type": "regex",
+      "pattern": "\\bMODEL\\s*:\\s*([A-Z]{2}-[0-9]{2})\\b"
+    }
+  ],
+  "decisions": [
+    {
+      "name": "Matches inventory record NX-402817",
+      "field": "serial",
+      "operator": "eq",
+      "value": "NX-402817"
+    },
+    {
+      "name": "Model matches the saved record for this serial",
+      "field": "model",
+      "operator": "eq",
+      "record": {
+        "key_field": "serial",
+        "value_field": "model"
+      }
+    }
+  ],
+  "records": {
+    "NX-402817": {
+      "model": "AX-24"
+    },
+    "NX-402873": {
+      "model": "AX-48"
+    }
+  }
+}

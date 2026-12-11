@@ -1,0 +1,19 @@
+{
+  "name": "French packaging",
+  "fields": [
+    {
+      "name": "volume_ml",
+      "type": "regex",
+      "pattern": "\\bVOLUME\\s*:\\s*([0-9]+)\\s*mL\\b",
+      "value_type": "integer",
+      "required": true
+    },
+    {
+      "name": "lot",
+      "type": "regex",
+      "pattern": "\\bLOT[^\\S\\r\\n]*:[^\\S\\r\\n]*([A-Z]{2}[^\\S\\r\\n]*-[^\\S\\r\\n]*[0-9]{3})\\b",
+      "strip_internal_whitespace": true,
+      "required": true
+    }
+  ]
+}

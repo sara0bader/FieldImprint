@@ -1,0 +1,195 @@
+{
+  "profiles": {
+    "inventory": "Read equipment serial numbers and compare them with a saved inventory record.",
+    "receipts": "Read the date and grand total, then check an expense limit.",
+    "ingredients": "Read ingredients and package weight, then check for flax.",
+    "packaging": "Read the volume and lot code on French packaging.",
+    "fibers": "Associate each percentage with its named fiber and flag ambiguous layouts.",
+    "inspection": "Find maintenance keywords including alternate spellings and likely typos."
+  },
+  "cases": [
+    {
+      "id": "serial-match",
+      "title": "Motor controller",
+      "description": "A metal nameplate with a serial number that matches the saved record.",
+      "file": "images/serial-match.jpg",
+      "profile": "inventory",
+      "expected_text": "MOTOR CONTROLLER\nSERIAL: NX-402817\nMODEL: AX-24",
+      "expected_fields": {
+        "serial": "NX-402817",
+        "model": "AX-24"
+      },
+      "expected_decisions": {
+        "Matches inventory record NX-402817": "pass",
+        "Model matches the saved record for this serial": "pass"
+      },
+      "expected_status": "ok"
+    },
+    {
+      "id": "serial-mismatch",
+      "title": "Second motor controller",
+      "description": "A different serial number whose photographed model disagrees with the saved record.",
+      "file": "images/serial-mismatch.jpg",
+      "profile": "inventory",
+      "expected_text": "MOTOR CONTROLLER\nSERIAL: NX-402873\nMODEL: AX-24",
+      "expected_fields": {
+        "serial": "NX-402873",
+        "model": "AX-24"
+      },
+      "expected_decisions": {
+        "Matches inventory record NX-402817": "fail",
+        "Model matches the saved record for this serial": "fail"
+      },
+      "expected_status": "ok"
+    },
+    {
+      "id": "receipt",
+      "title": "Supply receipt",
+      "description": "An upright receipt with a subtotal, tax and total.",
+      "file": "images/receipt.jpg",
+      "profile": "receipts",
+      "expected_text": "JUNIPER SUPPLY\nDATE: 2025-03-19\nSUBTOTAL: $16.00\nTAX: $1.28\nTOTAL: $17.28",
+      "expected_fields": {
+        "date": "2025-03-19",
+        "total": 17.28
+      },
+      "expected_decisions": {
+        "Within the 25.00 expense limit": "pass"
+      },
+      "expected_status": "ok"
+    },
+    {
+      "id": "rotated-receipt",
+      "title": "Sideways receipt",
+      "description": "A different receipt rotated 90 degrees with a total over the expense limit.",
+      "file": "images/rotated-receipt.jpg",
+      "profile": "receipts",
+      "expected_text": "JUNIPER SUPPLY\nDATE: 2025-10-07\nSUBTOTAL: $26.50\nTAX: $2.12\nTOTAL: $28.62",
+      "expected_fields": {
+        "date": "2025-10-07",
+        "total": 28.62
+      },
+      "expected_decisions": {
+        "Within the 25.00 expense limit": "fail"
+      },
+      "expected_status": "ok"
+    },
+    {
+      "id": "ingredient-label",
+      "title": "Cracker ingredients",
+      "description": "A food label listing ingredients and package weight.",
+      "file": "images/ingredient-label.jpg",
+      "profile": "ingredients",
+      "expected_text": "OAT & SEED CRACKERS\nINGREDIENTS: oats, flax, sea salt\nNET WT: 125 g",
+      "expected_fields": {
+        "ingredients": "oats, flax, sea salt",
+        "net_weight_g": 125
+      },
+      "expected_decisions": {
+        "Lists flax": "pass"
+      },
+      "expected_status": "ok"
+    },
+    {
+      "id": "french-packaging",
+      "title": "French beverage packaging",
+      "description": "A French label with accented letters, a package volume and a lot code.",
+      "file": "images/french-packaging.jpg",
+      "profile": "packaging",
+      "expected_text": "BOISSON PÉTILLANTE\nArôme citron\nVOLUME: 330 mL\nLOT: FR-028",
+      "expected_fields": {
+        "volume_ml": 330,
+        "lot": "FR-028"
+      },
+      "expected_decisions": {},
+      "expected_status": "ok"
+    },
+    {
+      "id": "fiber-label",
+      "title": "Fiber content label",
+      "description": "Two percentages on one line. The wool content is 10 percent.",
+      "file": "images/fiber-label.jpg",
+      "profile": "fibers",
+      "expected_text": "FIBER CONTENT\n10% WOOL  90% POLYESTER\nMADE FOR COLD WEATHER",
+      "expected_fields": {
+        "wool_percent": 10,
+        "polyester_percent": 90
+      },
+      "expected_decisions": {
+        "At least 50% wool": "fail"
+      },
+      "expected_status": "ok"
+    },
+    {
+      "id": "ambiguous-fiber-label",
+      "title": "Ambiguous fiber layout",
+      "description": "Fiber names and percentages appear on separate lines, leaving their association uncertain.",
+      "file": "images/ambiguous-fiber-label.jpg",
+      "profile": "fibers",
+      "expected_text": "FIBER CONTENT\nWOOL / POLYESTER\n10% / 90%",
+      "expected_fields": {},
+      "expected_decisions": {
+        "At least 50% wool": "review"
+      },
+      "expected_status": "review"
+    },
+    {
+      "id": "work-order",
+      "title": "Inspection notice",
+      "description": "A clear maintenance notice using the spelling « Colour ».",
+      "file": "images/work-order.jpg",
+      "profile": "inspection",
+      "expected_text": "FILTER INSPECTION\nCalibration due\nColour inspection",
+      "expected_fields": {
+        "calibration": "calibration",
+        "color": "color"
+      },
+      "expected_decisions": {
+        "Route to calibration team": "pass"
+      },
+      "expected_status": "ok"
+    },
+    {
+      "id": "imperfect-work-order",
+      "title": "Tilted inspection notice",
+      "description": "A slightly blurred maintenance notice with uneven lighting and a typo in « Calibraton ».",
+      "file": "images/imperfect-work-order.jpg",
+      "profile": "inspection",
+      "expected_text": "FILTER INSPECTION\nCalibraton due\nColor check",
+      "expected_fields": {
+        "calibration": "calibration",
+        "color": "color"
+      },
+      "expected_decisions": {
+        "Route to calibration team": "review"
+      },
+      "expected_status": "review"
+    },
+    {
+      "id": "unreadable-label",
+      "title": "Unreadable serial label",
+      "description": "A severely defocused label that needs a clearer photograph.",
+      "file": "images/unreadable-label.jpg",
+      "profile": "inventory",
+      "expected_text": "SERIAL: NX-402817\nMODEL: AX-24",
+      "expected_fields": {},
+      "expected_decisions": {
+        "Matches inventory record NX-402817": "review",
+        "Model matches the saved record for this serial": "review"
+      },
+      "expected_status": "review",
+      "transcript_expectation": {
+        "expected_fields": {
+          "serial": "NX-402817",
+          "model": "AX-24"
+        },
+        "expected_decisions": {
+          "Matches inventory record NX-402817": "pass",
+          "Model matches the saved record for this serial": "pass"
+        },
+        "expected_status": "ok"
+      },
+      "intentionally_unreadable": true
+    }
+  ]
+}

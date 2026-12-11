@@ -1,0 +1,27 @@
+{
+  "name": "Receipt totals",
+  "fields": [
+    {
+      "name": "date",
+      "type": "regex",
+      "pattern": "\\bDATE[^\\S\\r\\n]*:[^\\S\\r\\n]*([0-9]{4}[^\\S\\r\\n]*-[^\\S\\r\\n]*[0-9]{2}[^\\S\\r\\n]*-[^\\S\\r\\n]*[0-9]{2})\\b",
+      "value_type": "date",
+      "required": true
+    },
+    {
+      "name": "total",
+      "type": "regex",
+      "pattern": "^\\s*TOTAL\\s*:\\s*\\$\\s*([0-9]+\\.[0-9]{2})\\b",
+      "value_type": "number",
+      "required": true
+    }
+  ],
+  "decisions": [
+    {
+      "name": "Within the 25.00 expense limit",
+      "field": "total",
+      "operator": "lte",
+      "value": 25
+    }
+  ]
+}
