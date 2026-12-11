@@ -149,6 +149,29 @@ Run by the owner on Apple silicon, macOS 15.5, `--language en-US --language fr-F
 - **The two remaining decision mismatches** are the model check on both motor-controller labels, held for review instead of passing on one and failing on the other. This is worked out from the counts rather than read off the report: the receipts and the ingredient label now go through, so all their decisions resolved, which leaves the controllers' model checks as the only ones still held.
 - **A correction.** Before this run, the assistant told the owner that the motor-controller labels and the French label would leave review. That was wrong: it was the receipts and the ingredient label. The table of counts was right, but the photo names were guessed instead of being read from the data. Name photos only from a run's per-photo output.
 
+### 2026-12-11 — an independent check can confirm a low-confidence value
+
+**Approved by the owner.** A value read with low confidence no longer needs a person when an independent check agrees with it *exactly*:
+
+- **Arithmetic:** an `eq` check with `sum_of` adds up exactly, so every number in it is confirmed. A misread digit would have to be cancelled out by a second misread to pass.
+- **Saved records:** an `eq` check against a saved record matches, and the key used to find the record was itself read reliably. Two separate readings then agree with the saved data.
+
+Deliberate limits:
+
+- **A fixed `value` never confirms.** For "serial equals NX-402817", one misread could land exactly on the expected value and nothing independent would catch it.
+- **Only low confidence can be confirmed away.** Approximate matches, conflicting readings, values that don't parse and near misses still go to review.
+- **An unsure key can't vouch for anything.** If the serial was itself read with low confidence, it confirms nothing.
+- **Disagreement is not confirmation.** If an unsure reading disagrees with the record, the check stays in review rather than failing, because it may be a misread.
+
+Each result now lists the confirmed fields and the check that confirmed them in `confirmed_by`. The browser shows "Read with low confidence, confirmed by …" under the value, and the benchmark prints the confirmations for each photo.
+
+**Tested:**
+- 51 tests pass. They include agreement and disagreement with a record, an unsure key, a fixed value, receipts that do and don't add up, an unsure date with nothing to confirm it, and an approximate match that agrees with a record.
+- Tesseract is unchanged (26/26 fields, 15/15 decisions, 11/11 statuses), as expected, because Tesseract had no low-confidence values to confirm.
+- In the browser, a stand-in engine gave Tesseract's text Apple-style confidence: 0.3 on the `MODEL` line and 1.0 elsewhere, with the 0.4 cut-off. The motor controller whose model matches its record went through with the confirmation shown. The one whose model disagrees with its record (`AX-24` read, `AX-48` saved) stayed in review.
+
+**Expected on the owner's Mac, not yet run.** In the previous Mac runs, the first controller's fixed serial check passed even under the old 0.60 cut-off, so its serial was read with full confidence, while its model was still held at 0.4. If so, that controller should now go through automatically: 6/11 photos handled without a person, 9/11 statuses and 14/15 decisions. The second controller will still go to review by design, and the benchmark will count that as a mismatch, because its expected answer is "fail". The French label has no check that could confirm its values, so it will stay in review.
+
 ## Research and alternatives
 
 - **Apple Vision** offers accurate and fast modes, language selection, per-line confidence and normalized positions. Its newer document API recognizes structure on macOS 26 and later. [Text recognition](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) · [Recognized text](https://developer.apple.com/documentation/vision/vnrecognizedtext) · [Document recognition](https://developer.apple.com/documentation/vision/recognizedocumentsrequest)
@@ -160,7 +183,7 @@ Run by the owner on Apple silicon, macOS 15.5, `--language en-US --language fr-F
 ## Open questions
 
 1. **How accurate is it on real photos?** Every number above comes from 11 synthetic photos in one font, checked with profiles written for those same photos. The next step is a held-out set of real photos the profiles have never seen.
-2. **Is Apple Vision's 0.4 cut-off safe on real photos?** It was chosen from 35 lines on synthetic photos, where every low-confidence misread happened to be harmless. Check it on a real held-out set. Also try letting an independent check (receipt arithmetic, an exact match to a saved record) confirm a value Apple rated at its lowest level.
+2. **Is Apple Vision's 0.4 cut-off safe on real photos?** It was chosen from 35 lines on synthetic photos, where every low-confidence misread happened to be harmless. Check it on a real held-out set, together with how often confirmation by an independent check (added 2026-12-11) accepts a value that turns out to be wrong.
 3. **Should the rules use positions?** Boxes are stored but the rules only read flattened text. Using layout could resolve the "ambiguous" fiber label, which a person resolves at a glance.
 4. **Which name ships?** FieldImprint or LocalVision, for everything. The owner decides.
 5. **Not yet tested at all:** handwriting, strong perspective, curved labels, non-Latin scripts, glare, low resolution, and real production photos.

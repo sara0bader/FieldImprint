@@ -548,7 +548,11 @@ def _percentage_matches(text, field):
 
 
 def _selected_field(field, evidence, minimum):
+    """Choose a field's value. Returns the value, reasons for doubt, and whether OCR
+    confidence was low. Low confidence is kept apart because an independent check
+    can confirm the value; the other reasons always need a person."""
     reasons = []
+    low_confidence = False
     if not field.multiple and any(hit.get("similarity") == 1 for hit in evidence):
         competitive = [hit for hit in evidence if hit.get("similarity") == 1]
     else:
@@ -569,13 +573,63 @@ def _selected_field(field, evidence, minimum):
         if all(hit.get("similarity", 1) < 1 for hit in hits):
             reasons.append(f"{field.name}: matched approximately.")
         if minimum and all(hit["confidence"] is None or hit["confidence"] < minimum for hit in hits):
-            reasons.append(f"{field.name}: OCR confidence was low or unavailable.")
+            low_confidence = True
 
     if field.multiple:
         value = values
     else:
         value = values[0] if len(values) == 1 else None
-    return value, list(dict.fromkeys(reasons))
+    return value, list(dict.fromkeys(reasons)), low_confidence
+
+
+def _confirmations(decisions, fields, doubtful, low_confidence, records):
+    """Find low-confidence values that an independent check confirms exactly.
+
+    Only two kinds of check count, and only when they agree exactly:
+    - an "eq" sum_of check: the parts add up to the total, so every number in it is
+      confirmed. A misread digit would have to be cancelled by another misread to pass.
+    - an "eq" record check: the value equals the saved record for a key that was itself
+      read reliably, so two separate readings agree with the saved data.
+    A fixed "value" is deliberately not enough: one misread could land on exactly the value
+    the rule expects, with nothing independent to catch it. Values with any other doubt
+    (approximate match, conflicting readings, unparseable text) are never confirmed.
+    """
+    confirmed = {}
+
+    def unsure(name):
+        return name in low_confidence and name not in confirmed
+
+    changed = True
+    while changed:
+        changed = False
+        for decision in decisions:
+            if decision.operation != "eq":
+                continue
+            if decision.sum_fields:
+                names = (decision.field, *decision.sum_fields)
+                if any(fields[name] is None or name in doubtful for name in names):
+                    continue
+                if not any(unsure(name) for name in names):
+                    continue
+                total = sum((Decimal(str(fields[name])) for name in decision.sum_fields), Decimal(0))
+                if Decimal(str(fields[decision.field])) != total:
+                    continue
+                for name in names:
+                    if unsure(name):
+                        confirmed[name] = decision.name
+                        changed = True
+            elif decision.key_field is not None:
+                key, value = fields[decision.key_field], fields[decision.field]
+                if (key is None or value is None or not unsure(decision.field)
+                        or decision.key_field in doubtful or decision.field in doubtful
+                        or unsure(decision.key_field)):
+                    continue
+                record = records.get(str(key), {})
+                expected = record.get(decision.record_field)
+                if decision.record_field in record and type(expected) is type(value) and expected == value:
+                    confirmed[decision.field] = decision.name
+                    changed = True
+    return confirmed
 
 
 def _fold(text):
@@ -735,18 +789,31 @@ def interpret(ocr_lines, ruleset, default_minimum_confidence=DEFAULT_MINIMUM_CON
     ):
         review_reasons.append("OCR confidence was low or unavailable throughout the image.")
 
+    doubtful = {}
+    low_confidence = set()
     for field in ruleset.fields:
         matches = strategies[field.kind](document.match_text, field)
         evidence[field.name] = [document.evidence(match) for match in matches]
-        value, reasons = _selected_field(field, evidence[field.name], minimum)
+        value, reasons, low = _selected_field(field, evidence[field.name], minimum)
         fields[field.name] = value
+        if reasons:
+            doubtful[field.name] = reasons
+        if low:
+            low_confidence.add(field.name)
+
+    # A low-confidence value can be confirmed by an independent check that agrees exactly.
+    records = ruleset.records or {}
+    confirmed_by = _confirmations(ruleset.decisions, fields, doubtful, low_confidence, records)
+    for field in ruleset.fields:
+        reasons = list(doubtful.get(field.name, []))
+        if field.name in low_confidence and field.name not in confirmed_by:
+            reasons.append(f"{field.name}: OCR confidence was low or unavailable.")
         if reasons:
             uncertain.add(field.name)
             review_reasons.extend(reasons)
 
     # Arithmetic checks run first. If the numbers don't add up, at least one of them was
     # probably misread, so no other decision should rely on those values.
-    records = ruleset.records or {}
     results = {}
     for decision in ruleset.decisions:
         if decision.sum_fields:
@@ -771,4 +838,6 @@ def interpret(ocr_lines, ruleset, default_minimum_confidence=DEFAULT_MINIMUM_CON
         "needs_review": bool(review_reasons),
         "review_reasons": review_reasons,
         "minimum_confidence": minimum,
+        # Fields read with low confidence that an independent check confirmed, and which check.
+        "confirmed_by": confirmed_by,
     }

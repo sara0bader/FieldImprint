@@ -282,6 +282,10 @@ function drawFields(result) {
     const row = element("div", "field");
     const details = element("dd");
     details.append(element("div", "", displayValue(value)));
+    const confirmation = result.confirmed_by?.[name];
+    if (confirmation) {
+      details.append(element("small", "decision-details", `Read with low confidence, confirmed by “${confirmation}”`));
+    }
     for (const entry of result.evidence?.[name] || []) {
       const indices = (entry.line_indices || []).filter(Number.isInteger);
       if (!indices.length) continue;

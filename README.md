@@ -112,6 +112,13 @@ A profile is a small JSON file that says which values to pull out and which chec
 
 `minimum_confidence` is optional. A value read with lower confidence than this goes to review. Leave it out to use the engine's own setting: 0.4 for Apple Vision, which reports confidence in only a few coarse steps, and 0.60 for Tesseract. Each result records the cut-off that was used.
 
+A low-confidence value is accepted without review only when an independent check agrees with it exactly:
+
+- an `eq` check with `sum_of` adds up exactly, which confirms every number in it; or
+- an `eq` check against a saved `record` matches, and the key used to look up the record (such as the serial number) was itself read confidently.
+
+The result then says which check confirmed the value. A check against a fixed `value` never confirms anything, because a misread could land exactly on the value the rule expects. Any other doubt, such as an approximate match or two different readings, always goes to review.
+
 Load it with **Custom rules** in the browser, with `--rules` on the command line, or by passing its path or contents to `process` in Python.
 
 There are three kinds of field:

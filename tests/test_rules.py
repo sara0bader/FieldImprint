@@ -303,6 +303,77 @@ class InterpretationTests(unittest.TestCase):
         self.assertEqual(result["fields"]["city"], "Москва")
         self.assertNotIn("lookalikes_replaced", result["evidence"]["city"][0])
 
+    def test_saved_record_confirms_a_low_confidence_value_only_when_they_agree(self):
+        profile = load_profile("inventory")
+        sure, unsure = 1.0, 0.30000001192092896  # Apple Vision's highest and lowest levels
+
+        def scan(serial, model, serial_confidence=sure, model_confidence=unsure):
+            return interpret([
+                {"text": "MOTOR CONTROLLER", "confidence": sure},
+                {"text": f"SERIAL: {serial}", "confidence": serial_confidence},
+                {"text": f"MODEL: {model}", "confidence": model_confidence},
+            ], profile, default_minimum_confidence=0.4)
+
+        agrees = scan("NX-402817", "AX-24")
+        self.assertEqual(agrees["confirmed_by"], {"model": "Model matches the saved record for this serial"})
+        self.assertEqual([item["status"] for item in agrees["decisions"]], ["pass", "pass"])
+        self.assertFalse(agrees["needs_review"])
+
+        # The record says AX-48. An unsure reading that disagrees may simply be misread.
+        disagrees = scan("NX-402873", "AX-24")
+        self.assertEqual(disagrees["confirmed_by"], {})
+        self.assertEqual(disagrees["decisions"][1]["status"], "review")
+        self.assertTrue(disagrees["needs_review"])
+
+        # An unsure serial cannot vouch for anything, and a fixed expected value does not
+        # confirm the serial itself: a misread could land exactly on it.
+        unsure_key = scan("NX-402817", "AX-24", serial_confidence=unsure, model_confidence=sure)
+        self.assertEqual(unsure_key["confirmed_by"], {})
+        self.assertEqual(unsure_key["decisions"][0]["status"], "review")
+
+    def test_receipt_arithmetic_confirms_low_confidence_amounts(self):
+        profile = load_profile("receipts")
+        unsure = 0.30000001192092896
+
+        def scan(total, date_confidence=1.0):
+            return interpret([
+                {"text": "DATE: 2025-03-19", "confidence": date_confidence},
+                {"text": "SUBTOTAL: $16.00", "confidence": unsure},
+                {"text": "TAX: $1.28", "confidence": unsure},
+                {"text": f"TOTAL: ${total}", "confidence": unsure},
+            ], profile, default_minimum_confidence=0.4)
+
+        adds_up = scan("17.28")
+        self.assertEqual(set(adds_up["confirmed_by"]), {"subtotal", "tax", "total"})
+        self.assertEqual([item["status"] for item in adds_up["decisions"]], ["pass", "pass"])
+        self.assertFalse(adds_up["needs_review"])
+
+        does_not_add_up = scan("19.28")
+        self.assertEqual(does_not_add_up["confirmed_by"], {})
+        self.assertTrue(does_not_add_up["needs_review"])
+
+        # The date has no independent check, so an unsure date still needs a person.
+        unsure_date = scan("17.28", date_confidence=unsure)
+        self.assertNotIn("date", unsure_date["confirmed_by"])
+        self.assertIn("date: OCR confidence was low or unavailable.", unsure_date["review_reasons"])
+
+    def test_other_doubts_are_never_confirmed(self):
+        rules = {
+            "name": "Inventory",
+            "fields": [
+                {"name": "serial", "type": "regex", "pattern": r"serial: (\w+)"},
+                {"name": "model", "type": "keyword", "keywords": ["TP5"], "threshold": 0.6},
+            ],
+            "records": {"GN22": {"model": "TP5"}},
+            "decisions": [{"name": "Model agrees", "field": "model", "operator": "eq",
+                           "record": {"key_field": "serial", "value_field": "model"}}],
+        }
+        # "TP6" matches the keyword TP5 only approximately; agreement with the record must not hide that.
+        result = interpret([{"text": "Serial: GN22", "confidence": 1.0},
+                            {"text": "Model TP6", "confidence": 0.3}], rules)
+        self.assertEqual(result["confirmed_by"], {})
+        self.assertIn("model: matched approximately.", result["review_reasons"])
+
 
 if __name__ == "__main__":
     unittest.main()

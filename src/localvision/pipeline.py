@@ -181,7 +181,7 @@ class LocalVision:
             'engine': self.engine_name, 'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
             'cached': False, 'orientation': 0, 'text': '', 'lines': [], 'fields': {}, 'evidence': {},
             'decisions': [], 'needs_review': False, 'review_reasons': [], 'error': None,
-            'minimum_confidence': None,
+            'minimum_confidence': None, 'confirmed_by': {},
         }
 
     def _private_paths_removed(self, message):

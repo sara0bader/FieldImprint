@@ -279,6 +279,7 @@ def run_benchmark(backend: str, languages: tuple[str, ...]) -> dict:
             "expected_text": case["expected_text"],
             "end_to_end": end_to_end,
             "transcript_only": transcript_only,
+            "confirmed_by": result.get("confirmed_by") or {},
             "error_causes": attribute_errors(
                 transcript_only,
                 check_interpretation(case, trusted_result, profile, transcript_only=False),
@@ -393,6 +394,8 @@ def print_report(report: dict) -> None:
         print(f"\n{case['case']} · {details}")
         if case["error"]:
             print("  " + case["error"])
+        for field, check in case["confirmed_by"].items():
+            print(f"  {field} read with low confidence, confirmed by {check!r}")
         for layer in ("transcript_only", "end_to_end"):
             checks = case[layer]
             for check in [*checks["field_checks"], *checks["decisions"], checks["status"]]:
