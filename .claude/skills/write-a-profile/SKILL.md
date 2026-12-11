@@ -37,7 +37,8 @@ Start from the closest example in `src/localvision/demo/profiles/`. The README s
 - **Use `strip_internal_whitespace`** for codes that the engine may split with spaces. The original text is still kept as evidence.
 - **Use a `threshold` below 1 only when typos are expected.** Approximate matches always go to review.
 - **Mark fields `required`** when a missing value should make a person look.
-- **Be careful with `contains`.** It is case-sensitive, and it does not understand "no flax" or "may contain flax". Do not rely on it alone for safety-relevant checks; tell the owner.
+- **Know what `contains` does.** It ignores case, needs the whole word, and sends "may contain", "no …", "…-free" and longer words like "flaxseed" to review. Its warning and negation word lists only cover common English and French wording, so for safety-relevant checks test the real wording on your labels and tell the owner what it may miss.
+- **Add arithmetic when the numbers should add up.** A `sum_of` check (for example subtotal + tax = total) catches misread digits that confidence alone misses.
 
 ## 4. Test on perfect text first
 

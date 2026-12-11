@@ -125,12 +125,13 @@ class InterpretationTests(unittest.TestCase):
 
     def test_bundled_profiles_preserve_apple_vision_spacing_as_evidence(self):
         examples = (
-            ("receipts", "date", "DATE: 2025 -03- 19", "TOTAL: $17.28", "2025-03-19"),
-            ("packaging", "lot", "LOT: FR- 028", "VOLUME: 330 mL", "FR-028"),
+            ("receipts", "date", "DATE: 2025 -03- 19",
+             ("SUBTOTAL: $16.00", "TAX: $1.28", "TOTAL: $17.28"), "2025-03-19"),
+            ("packaging", "lot", "LOT: FR- 028", ("VOLUME: 330 mL",), "FR-028"),
         )
-        for profile, field, spaced_line, other_line, expected in examples:
+        for profile, field, spaced_line, other_lines, expected in examples:
             with self.subTest(profile=profile):
-                result = interpret(recognized(spaced_line, other_line), load_profile(profile))
+                result = interpret(recognized(spaced_line, *other_lines), load_profile(profile))
                 self.assertEqual(result["fields"][field], expected)
                 self.assertEqual(result["evidence"][field][0]["text"], spaced_line)
                 self.assertEqual(result["evidence"][field][0]["line_indices"], [0])
@@ -216,6 +217,91 @@ class InterpretationTests(unittest.TestCase):
         ):
             with self.subTest(field=field), self.assertRaises(RulesError):
                 Ruleset.from_dict({"name": "Example", "fields": [field]})
+
+    def test_contains_reads_an_ingredient_list_like_a_person(self):
+        profile = load_profile("ingredients")
+        cases = (
+            ("oats, flax, sea salt", "pass"),
+            ("OATS, FLAX, SEA SALT", "pass"),
+            ("oats, sea salt", "fail"),
+            ("oats, sea salt, no flax", "review"),
+            ("oats, flax-free", "review"),
+            ("oats, sea salt. Free from: sesame, flax", "review"),
+            ("oats, flaxseed oil", "review"),
+            ("oats. May contain flax", "review"),
+            ("oats. Peut contenir des traces de flax", "review"),
+            ("flax, oats. May contain flax", "pass"),
+        )
+        for ingredients, expected in cases:
+            with self.subTest(ingredients=ingredients):
+                result = interpret(recognized(f"INGREDIENTS: {ingredients}", "NET WT: 125 g"), profile)
+                decision = result["decisions"][0]
+                self.assertEqual(decision["status"], expected)
+                self.assertEqual(result["needs_review"], expected == "review")
+                if expected == "review":
+                    self.assertIn(decision["reason"], " ".join(result["review_reasons"]))
+
+    def test_one_character_from_the_expected_value_goes_to_review(self):
+        profile = load_profile("inventory")
+        misread = interpret(recognized("SERIAL: NX-402877", "MODEL: AX-24"), profile)
+        self.assertEqual(misread["decisions"][0]["status"], "review")
+        self.assertIn("one character away", misread["decisions"][0]["reason"])
+        # Two characters apart is treated as a genuinely different serial number.
+        different = interpret(recognized("SERIAL: NX-402873", "MODEL: AX-24"), profile)
+        self.assertEqual([item["status"] for item in different["decisions"]], ["fail", "fail"])
+
+    def test_receipt_amounts_must_add_up(self):
+        profile = load_profile("receipts")
+
+        def receipt(total, tax_line="TAX: $1.28"):
+            return interpret(
+                recognized("DATE: 2025-03-19", "SUBTOTAL: $16.00", tax_line, f"TOTAL: ${total}"), profile,
+            )
+
+        consistent = receipt("17.28")
+        self.assertEqual([item["status"] for item in consistent["decisions"]], ["pass", "pass"])
+        self.assertEqual(consistent["decisions"][0]["sum_of"], {"subtotal": 16, "tax": 1.28})
+        self.assertFalse(consistent["needs_review"])
+
+        inconsistent = receipt("19.28")
+        self.assertEqual([item["status"] for item in inconsistent["decisions"]], ["fail", "review"])
+        self.assertIn("16 + 1.28 = 17.28", inconsistent["review_reasons"][0])
+        self.assertTrue(inconsistent["needs_review"])
+
+        missing_tax = receipt("17.28", tax_line="")
+        self.assertEqual(missing_tax["decisions"][0]["status"], "review")
+
+    def test_sum_of_needs_numeric_single_value_fields(self):
+        base = {"name": "Sums", "fields": [
+            {"name": "a", "type": "regex", "pattern": r"a=(\d+)", "value_type": "integer"},
+            {"name": "b", "type": "regex", "pattern": r"b=(\d+)", "value_type": "integer"},
+            {"name": "label", "type": "regex", "pattern": r"l=(\w+)"},
+        ]}
+        Ruleset.from_dict({**base, "decisions": [
+            {"name": "ok", "field": "a", "operator": "eq", "sum_of": ["b"]},
+        ]})
+        for decision in (
+            {"name": "text", "field": "a", "operator": "eq", "sum_of": ["label"]},
+            {"name": "both", "field": "a", "operator": "eq", "sum_of": ["b"], "value": 3},
+            {"name": "empty", "field": "a", "operator": "eq", "sum_of": []},
+            {"name": "contains", "field": "a", "operator": "contains", "sum_of": ["b"]},
+        ):
+            with self.subTest(decision=decision["name"]), self.assertRaises(RulesError):
+                Ruleset.from_dict({**base, "decisions": [decision]})
+
+    def test_lookalike_letters_in_latin_words_still_match(self):
+        rules = {"name": "Tax", "fields": [
+            {"name": "tax", "type": "regex", "pattern": r"^TAX: (\S+)", "value_type": "string"},
+            {"name": "city", "type": "keyword", "keywords": ["Москва"]},
+        ]}
+        # The X in TAX is Cyrillic; the evidence keeps the text as the engine read it.
+        result = interpret(recognized("TA\u0425: 1.28", "Москва"), rules)
+        self.assertEqual(result["fields"]["tax"], "1.28")
+        self.assertEqual(result["evidence"]["tax"][0]["text"], "TA\u0425: 1.28")
+        self.assertTrue(result["evidence"]["tax"][0]["lookalikes_replaced"])
+        # Words written entirely in Cyrillic are left alone.
+        self.assertEqual(result["fields"]["city"], "Москва")
+        self.assertNotIn("lookalikes_replaced", result["evidence"]["city"][0])
 
 
 if __name__ == "__main__":

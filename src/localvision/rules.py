@@ -32,6 +32,38 @@ _OPERATORS = {
     "gte": operator.ge,
     "contains": operator.contains,
 }
+_NUMERIC_TYPES = {"integer", "number", "percentage"}
+
+# The confidence below which a reading counts as uncertain, unless a profile sets its own.
+# Chosen by hand and not yet measured for either engine: see HANDOFF.md.
+DEFAULT_MINIMUM_CONFIDENCE = 0.60
+
+# Cyrillic and Greek letters that look like Latin ones, from the Unicode confusables list
+# (UTS #39). OCR engines sometimes return one inside an otherwise Latin word, such as a
+# Cyrillic "Х" in "TAX". Only words that already mix them with Latin letters are changed.
+_LOOKALIKES = {
+    # Cyrillic
+    "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P",
+    "С": "C", "Т": "T", "У": "Y", "Х": "X", "І": "I", "Ј": "J", "Ѕ": "S",
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x",
+    "і": "i", "ј": "j", "ѕ": "s",
+    # Greek
+    "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M",
+    "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X", "ο": "o",
+}
+_LATIN_LETTER = re.compile(r"[A-Za-z]")
+
+# Wording that changes the meaning of an ingredient-style mention. These are starting
+# lists in English and French; extend them for other languages and products.
+_NEGATIONS = {"no", "not", "without", "excluding", "except", "sans", "aucun", "aucune"}
+_FREE_FROM = re.compile(r"\bfree\s+(?:from|of)\b|\bexempt\s+de\b")
+_FREE_AFTER = re.compile(r"[^\S\n]*-?[^\S\n]*(?:free|libre)\b")
+_PRECAUTIONS = re.compile(
+    r"\bmay\s+(?:also\s+)?contain\b|\btraces?\s+of\b|\bmay\s+include\b|\bshared\s+equipment\b"
+    r"|\bsame\s+(?:facility|factory)\b|\bpeut\s+contenir\b|\btraces?\s+(?:de|d['’]|éventuelles)"
+)
+_CLAUSE_START = re.compile(r"[,;.()\n]")
+_SENTENCE_START = re.compile(r"[.;!?\n]")
 
 
 class RulesError(ValueError):
@@ -62,6 +94,7 @@ class _Decision:
     value: object = None
     key_field: str | None = None
     record_field: str | None = None
+    sum_fields: tuple = ()
 
 
 def _check_keys(config, allowed, location):
@@ -179,17 +212,34 @@ def _decision(config, fields):
     config = _mapping(config, "Each decision")
     name = _string(config.get("name"), "Decision name")
     location = f"Decision {name!r}"
-    _check_keys(config, {"name", "field", "operator", "value", "record"}, location)
+    _check_keys(config, {"name", "field", "operator", "value", "record", "sum_of"}, location)
     field = _string(config.get("field"), f"{location}.field")
     if field not in fields:
         raise RulesError(f"{location} refers to unknown field {field!r}.")
     operation = _string(config.get("operator"), f"{location}.operator")
     if operation not in _OPERATORS:
         raise RulesError(f"{location} has an unknown operator {operation!r}.")
-    if ("value" in config) == ("record" in config):
-        raise RulesError(f"{location} needs exactly one of value or record.")
+    if sum(key in config for key in ("value", "record", "sum_of")) != 1:
+        raise RulesError(f"{location} needs exactly one of value, record or sum_of.")
     if "value" in config:
         return _Decision(name, field, operation, value=_json_value(config["value"], f"{location}.value"))
+    if "sum_of" in config:
+        names = tuple(
+            _string(item, f"{location}.sum_of")
+            for item in _array(config["sum_of"], f"{location}.sum_of")
+        )
+        if not names:
+            raise RulesError(f"{location}.sum_of must list at least one field.")
+        if operation == "contains":
+            raise RulesError(f"{location} cannot use contains with sum_of.")
+        for item in (field, *names):
+            known = fields.get(item)
+            if known is None or known.multiple or known.kind != "regex" or known.value_type not in _NUMERIC_TYPES:
+                raise RulesError(
+                    f"{location}.sum_of must use single-value regex fields with a numeric value_type; "
+                    f"{item!r} is not one."
+                )
+        return _Decision(name, field, operation, sum_fields=names)
 
     record = _mapping(config["record"], f"{location}.record")
     _check_keys(record, {"key_field", "value_field"}, f"{location}.record")
@@ -207,7 +257,7 @@ class Ruleset:
     name: str
     fields: tuple = ()
     decisions: tuple = ()
-    minimum_confidence: float = 0.60
+    minimum_confidence: float = DEFAULT_MINIMUM_CONFIDENCE
     records: Mapping | None = None
 
     @classmethod
@@ -215,7 +265,9 @@ class Ruleset:
         config = _mapping(config, "Rule profile")
         _check_keys(config, {"name", "minimum_confidence", "fields", "decisions", "records"}, "Rule profile")
         name = _string(config.get("name"), "Profile name")
-        minimum = _probability(config.get("minimum_confidence", 0.60), "minimum_confidence")
+        minimum = _probability(
+            config.get("minimum_confidence", DEFAULT_MINIMUM_CONFIDENCE), "minimum_confidence",
+        )
         fields = tuple(_field(item) for item in _array(config.get("fields", []), "fields"))
         field_by_name = {field.name: field for field in fields}
         if len(field_by_name) != len(fields):
@@ -266,6 +318,9 @@ class _Document:
             self.confidences.append(score if type(score) in (float, int) and 0 <= score <= 1 else None)
             offset += len(value) + 1
         self.text = "\n".join(text)
+        # The same text with look-alike letters in mixed-script words made Latin. It has the
+        # same length, so match positions point at the original text, which stays the evidence.
+        self.match_text = _latin_lookalikes(self.text)
 
     def evidence(self, match):
         first_line = bisect_right(self.starts, match.start) - 1
@@ -279,11 +334,27 @@ class _Document:
             "line_indices": indices,
             "confidence": confidence,
         }
+        if self.match_text[match.start:match.end] != result["text"]:
+            result["lookalikes_replaced"] = True
         if match.similarity is not None:
             result["similarity"] = match.similarity
         if match.issue is not None:
             result["issue"] = match.issue
         return result
+
+
+def _latin_lookalikes(text):
+    """Replace Cyrillic and Greek look-alikes inside words that also contain Latin letters."""
+    if not any(character in _LOOKALIKES for character in text):
+        return text
+
+    def replace(word):
+        value = word.group()
+        if not _LATIN_LETTER.search(value) or not any(character in _LOOKALIKES for character in value):
+            return value
+        return "".join(_LOOKALIKES.get(character, character) for character in value)
+
+    return _WORD.sub(replace, text)
 
 
 def _normalize_word(word):
@@ -505,8 +576,89 @@ def _selected_field(field, evidence, minimum):
     return value, list(dict.fromkeys(reasons))
 
 
+def _fold(text):
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def _edit_distance(first, second):
+    previous = list(range(len(second) + 1))
+    for row, left in enumerate(first, start=1):
+        current = [row]
+        for column, right in enumerate(second, start=1):
+            current.append(min(current[-1] + 1, previous[column] + 1, previous[column - 1] + (left != right)))
+        previous = current
+    return previous[-1]
+
+
+def _last_boundary(pattern, text, end):
+    boundary = 0
+    for match in pattern.finditer(text, 0, end):
+        boundary = match.end()
+    return boundary
+
+
+def _text_contains(actual, expected):
+    """Find a term in text the way a person reads an ingredient list.
+
+    Case is ignored. A mention counts only as a whole word that is not negated ("no flax",
+    "flax-free") or part of a warning ("may contain flax"). Mentions of the other kinds go
+    to review instead of passing or failing.
+    """
+    haystack = _fold(actual)
+    needle = _fold(expected).strip()
+    if not needle:
+        return "pass", None
+    qualified = None
+    for match in re.finditer(re.escape(needle), haystack):
+        start, end = match.span()
+        if (start and haystack[start - 1].isalnum()) or (end < len(haystack) and haystack[end].isalnum()):
+            word_start, word_end = start, end
+            while word_start and haystack[word_start - 1].isalnum():
+                word_start -= 1
+            while word_end < len(haystack) and haystack[word_end].isalnum():
+                word_end += 1
+            reason = f"{expected!r} appears only inside the longer word {haystack[word_start:word_end]!r}"
+        else:
+            clause = haystack[_last_boundary(_CLAUSE_START, haystack, start):start]
+            sentence = haystack[_last_boundary(_SENTENCE_START, haystack, start):start]
+            if _PRECAUTIONS.search(sentence):
+                reason = f"{expected!r} appears only in a 'may contain' or similar warning"
+            elif (_NEGATIONS.intersection(_WORD.findall(clause)) or _FREE_FROM.search(sentence)
+                  or _FREE_AFTER.match(haystack, end)):
+                reason = f"{expected!r} appears only with wording such as 'no', 'free from' or '-free'"
+            else:
+                return "pass", None
+        qualified = qualified or reason
+    if qualified:
+        return "review", qualified
+    return "fail", None
+
+
+def _compare(operation, actual, expected):
+    """Return a status and, when useful, the reason for it."""
+    if operation == "contains":
+        if isinstance(actual, str) and isinstance(expected, str):
+            return _text_contains(actual, expected)
+        if isinstance(actual, list) and isinstance(expected, str):
+            found = any(isinstance(item, str) and _fold(item) == _fold(expected) for item in actual)
+            return ("pass" if found else "fail"), None
+    passed = _OPERATORS[operation](actual, expected)
+    if (operation in {"eq", "ne"} and isinstance(actual, str) and isinstance(expected, str)
+            and min(len(actual), len(expected)) >= 4
+            and _edit_distance(_fold(actual), _fold(expected)) == 1):
+        # A single different character is the most common OCR mistake. Don't report a
+        # confident mismatch (or a confident difference) when the photo may simply be misread.
+        return "review", f"{actual!r} is one character away from {expected!r}, so it may be misread"
+    return ("pass" if passed else "fail"), None
+
+
+def _number_text(value):
+    return format(value, "f") if isinstance(value, Decimal) else str(value)
+
+
 def _decision_result(decision, fields, uncertain, records):
     status = "review"
+    reason = None
     actual = fields[decision.field]
     expected = decision.value
     key_field = decision.key_field
@@ -516,13 +668,26 @@ def _decision_result(decision, fields, uncertain, records):
         record = records.get(str(key), {})
         expected = record.get(decision.record_field)
         ready = ready and key_field not in uncertain and decision.record_field in record
-    if ready:
-        try:
-            passed = _OPERATORS[decision.operation](actual, expected)
-        except TypeError:
-            pass
-        else:
+    if decision.sum_fields:
+        parts = [fields[name] for name in decision.sum_fields]
+        ready = ready and all(
+            value is not None and name not in uncertain for name, value in zip(decision.sum_fields, parts)
+        )
+        if ready:
+            total = sum((Decimal(str(value)) for value in parts), Decimal(0))
+            expected = _json_number(total)
+            passed = _OPERATORS[decision.operation](Decimal(str(actual)), total)
             status = "pass" if passed else "fail"
+            if not passed:
+                reason = (
+                    f"{' + '.join(_number_text(value) for value in parts)} = {_number_text(total)}, "
+                    f"but {decision.field} was read as {_number_text(actual)}, so one of these values may be misread"
+                )
+    elif ready:
+        try:
+            status, reason = _compare(decision.operation, actual, expected)
+        except TypeError:
+            status = "review"
     result = {
         "name": decision.name,
         "field": decision.field,
@@ -532,6 +697,10 @@ def _decision_result(decision, fields, uncertain, records):
     }
     if key_field is not None:
         result["record_key"] = fields[key_field]
+    if decision.sum_fields:
+        result["sum_of"] = {name: fields[name] for name in decision.sum_fields}
+    if reason:
+        result["reason"] = reason
     return result
 
 
@@ -558,7 +727,7 @@ def interpret(ocr_lines, ruleset):
         review_reasons.append("OCR confidence was low or unavailable throughout the image.")
 
     for field in ruleset.fields:
-        matches = strategies[field.kind](document.text, field)
+        matches = strategies[field.kind](document.match_text, field)
         evidence[field.name] = [document.evidence(match) for match in matches]
         value, reasons = _selected_field(field, evidence[field.name], ruleset.minimum_confidence)
         fields[field.name] = value
@@ -566,12 +735,23 @@ def interpret(ocr_lines, ruleset):
             uncertain.add(field.name)
             review_reasons.extend(reasons)
 
-    decisions = [
-        _decision_result(decision, fields, uncertain, ruleset.records or {})
-        for decision in ruleset.decisions
-    ]
+    # Arithmetic checks run first. If the numbers don't add up, at least one of them was
+    # probably misread, so no other decision should rely on those values.
+    records = ruleset.records or {}
+    results = {}
+    for decision in ruleset.decisions:
+        if decision.sum_fields:
+            result = _decision_result(decision, fields, uncertain, records)
+            results[decision.name] = result
+            if result["status"] == "fail":
+                uncertain.update((decision.field, *decision.sum_fields))
+                review_reasons.append(f"{decision.name}: {result['reason']}.")
+    for decision in ruleset.decisions:
+        if decision.name not in results:
+            results[decision.name] = _decision_result(decision, fields, uncertain, records)
+    decisions = [results[decision.name] for decision in ruleset.decisions]
     review_reasons.extend(
-        f"{decision['name']}: decision needs a reliable value and reference."
+        f"{decision['name']}: {decision.get('reason') or 'decision needs a reliable value and reference'}."
         for decision in decisions
         if decision["status"] == "review"
     )

@@ -97,5 +97,40 @@ class EngineIntegrationTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             image = Path(folder) / 'invalid.jpg'
             image.write_bytes(b'Not an image.')
-            with self.assertRaises(OCRError):
+            with self.assertRaises(OCRError) as raised:
                 self.engine.recognize(image)
+            self.assertNotIn(folder, str(raised.exception))
+
+
+class AppleHelperCacheTests(unittest.TestCase):
+    """Check that the Swift helper is compiled once, using a stand-in compiler on any system."""
+
+    def test_helper_is_compiled_once_and_reused(self):
+        import os
+        import sys
+        from unittest.mock import patch
+
+        from localvision import ocr
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root / 'compilations.txt'
+            compiler = root / 'swiftc'
+            compiler.write_text(
+                f'#!{sys.executable}\n'
+                'import sys, pathlib\n'
+                f'pathlib.Path({str(log)!r}).open("a").write("compiled\\n")\n'
+                'out = pathlib.Path(sys.argv[sys.argv.index("-o") + 1])\n'
+                'out.write_text("#!/bin/sh\\n")\n'
+                'out.chmod(0o755)\n'
+            )
+            compiler.chmod(0o755)
+            with patch.dict(os.environ, {'LOCALVISION_CACHE_DIR': str(root / 'cache')}), \
+                    patch.object(ocr.platform, 'system', return_value='Darwin'), \
+                    patch.object(ocr.shutil, 'which', return_value=str(compiler)):
+                first = ocr.AppleVisionBackend()._binary()
+                second = ocr.AppleVisionBackend()._binary()
+            self.assertEqual(first, second)
+            self.assertEqual(first.parent, root / 'cache')
+            self.assertEqual(log.read_text().count('compiled'), 1)
+            self.assertEqual([path.name for path in (root / 'cache').iterdir()], [first.name])

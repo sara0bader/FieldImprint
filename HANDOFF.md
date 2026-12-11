@@ -9,7 +9,7 @@ LocalVision works end to end on synthetic photos, on both engines, with every an
 | Question | Short answer | Evidence |
 | --- | --- | --- |
 | Does it read clean printed text? | Yes, on synthetic photos. | Tesseract: 1 wrong character in 558. Apple Vision: 3 in 558. |
-| Do the rules pick the right values? | Yes, on these 11 photos. | 22/22 fields with perfect text, on both engines. |
+| Do the rules pick the right values? | Yes, on these 11 photos. | 26/26 fields with perfect text (22/22 before the receipt check was added). |
 | Does it send the right photos to review? | On Tesseract, yes. **On Apple Vision, no: it over-flags.** | Apple Vision: only 5 of 11 photos got the expected status; 6 clear photos went to review. |
 | How sure can we be? | Not very. | 11 synthetic photos means even a perfect score only shows the true rate is probably above roughly 74–85%. |
 
@@ -61,7 +61,7 @@ The most important open problem is the Apple Vision review rate. On the Mac, whi
   1. 95% Wilson intervals on every score. The perfect Tesseract scores become 22/22 fields (85–100%), 13/13 decisions (77–100%) and 11/11 statuses (74–100%).
   2. A cause for every wrong end-to-end check: *rules* (wrong even on perfect text), *misread text*, or *correct text with low reported confidence*. Tesseract had none of each. On the Mac, the previous results suggest most errors will land in the third group; this has not been run yet.
   3. Confidence calibration for recognized lines: how often lines at each confidence level were actually read exactly, and how many lines a given cut-off would keep. Tesseract: 34 of 35 lines exact, 31 distinct confidence values, calibration error 0.043. The one misread line (`Aréme citron`) still scored above 0.90, so no cut-off between 0 and 0.90 would have caught it.
-- **Found these problems** (each reproduced with the bundled profiles; none fixed yet):
+- **Found these problems** (each reproduced with the bundled profiles; all fixed the same day, see the next entry):
   - The `contains` decision is case-sensitive although the field pattern is not. `INGREDIENTS: oats, FLAX` fails "Lists flax".
   - `contains` also passes `no flax`, `flaxseed oil` and `May contain flax`. For allergen-style checks that is a safety issue, not just a wording one.
   - A receipt whose subtotal and tax do not add up to its total passes without comment.
@@ -72,6 +72,21 @@ The most important open problem is the Apple Vision review rate. On the Mac, whi
   - The Swift helper is compiled again every time the app starts.
 
 See `docs/audit-2026-12.md` for the full audit and the proposed research plan.
+
+### 2026-12-11 — the audit's problems fixed
+
+Each fix has a test, and each was tried through the browser with Tesseract by uploading new photos.
+
+- **`contains` now reads like a person.** It ignores case and needs the whole word. A mention that only appears in a warning ("may contain flax", "traces of", "peut contenir"), after a negation ("no flax", "flax-free", "free from:") or inside a longer word ("flaxseed") goes to review with the reason, instead of passing. The word lists are English and French only, and they are a starting point: unusual wording can still slip past.
+- **One character off goes to review.** For `eq` and `ne` on text of four or more characters, a value one edit away from the expected one (`NX-402877` against `NX-402817`) is treated as a possible misread instead of a confident mismatch. Two or more differences still fail, so the demo's genuinely different serial number (`NX-402873`) still fails.
+- **New `sum_of` check.** A decision can now require fields to add up. The receipts profile reads the subtotal and tax and checks that they make the total. When they don't, the check fails, the photo goes to review with the arithmetic shown, and the expense-limit decision is held for review because its total can't be trusted.
+- **Look-alike letters.** Cyrillic and Greek letters that look Latin (a subset of the Unicode confusables list) are read as Latin, but only inside words that already contain Latin letters, so the `TAХ` that Apple Vision produced now matches. Words written entirely in Cyrillic or Greek are left alone. The evidence keeps the original text and is marked.
+- **No folder paths in stored errors.** Failure messages no longer include the workspace or temporary folder; the truncated-file error now names only the stored image's file name.
+- **One default cut-off.** Text-only scans now use the same 0.60 as profiles (it was 0.65). This makes text-only scans slightly less likely to go to review. Neither value has been measured; that is still open question 2.
+- **Web security tests.** New tests check that the server refuses other host names (protection against DNS rebinding), refuses writes from other web pages or without the page's marker header, and rejects oversized uploads before reading them.
+- **Swift helper cached.** The compiled helper is kept in `~/Library/Caches/LocalVision` (or `LOCALVISION_CACHE_DIR`), named after a fingerprint of its source, macOS version and processor, so it is compiled once rather than on every launch. This was tested on Linux with a stand-in compiler; **it has not yet been tried on a real Mac.**
+- **Benchmark after the fixes (Tesseract 5.3.4, French then English):** reading unchanged (1/558 characters wrong on readable photos). Rules: 26/26 fields (95% interval 87–100%), 15/15 decisions (80–100%) and 11/11 statuses (74–100%), on perfect text and end to end. The two extra fields and two extra decisions come from the receipt arithmetic check.
+- **Expected effect on Apple Vision, not yet measured:** the look-alike fix should let the receipt's `TAX` line match. The over-flagging problem is unchanged, because it comes from the confidence cut-off, which was not changed.
 
 ## Research and alternatives
 

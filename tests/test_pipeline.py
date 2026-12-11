@@ -111,6 +111,16 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(cached['cached'])
         self.assertEqual(self.backend.calls, 2)
 
+
+    def test_failure_messages_do_not_reveal_the_workspace_location(self):
+        stored = self.app.image_dir / 'abc123.jpg'
+        self.backend.failure = OCRError(f"cannot identify image file '{stored}' in {self.app.data_dir}")
+        result = self.app.process_bytes(self.image, 'photo.jpg')
+        self.assertEqual(result['status'], 'failed')
+        self.assertNotIn(str(self.root), result['error'])
+        self.assertIn("'abc123.jpg'", result['error'])
+        self.assertIn('the LocalVision data folder', result['error'])
+
     def test_parallel_duplicate_uploads_share_one_ocr_result(self):
         with ThreadPoolExecutor(max_workers=4) as threads:
             results = list(threads.map(lambda index: self.app.process_bytes(self.image, f'{index}.jpg'), range(8)))

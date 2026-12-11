@@ -287,7 +287,8 @@ function drawFields(result) {
       const indices = (entry.line_indices || []).filter(Number.isInteger);
       if (!indices.length) continue;
       const text = entry.text || "Show source text";
-      const label = [text, confidenceText(entry.confidence)].filter(Boolean).join(" · ");
+      const lookalikes = entry.lookalikes_replaced ? "look-alike letters read as Latin" : "";
+      const label = [text, confidenceText(entry.confidence), lookalikes].filter(Boolean).join(" · ");
       const source = element("button", "text-button evidence-link", label);
       source.type = "button";
       source.title = "Highlight source text in photo";
@@ -312,6 +313,7 @@ function drawFields(result) {
     if (decision.expected !== undefined) {
       label.append(element("small", "decision-details", `Expected ${displayValue(decision.expected)} · Found ${displayValue(decision.actual)}`));
     }
+    if (decision.reason) label.append(element("small", "decision-details", decision.reason));
     row.append(label, statusBadge(decisionNames[status] || status, kind));
     return row;
   });

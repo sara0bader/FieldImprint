@@ -111,6 +111,14 @@ def _apple_language(tag: str) -> str:
     return "-".join([language, *canonical_parts])
 
 
+def _helper_cache_dir() -> Path:
+    """Where the compiled Apple Vision helper is kept between launches."""
+    configured = os.environ.get("LOCALVISION_CACHE_DIR")
+    if configured:
+        return Path(configured).expanduser()
+    return Path.home() / "Library" / "Caches" / "LocalVision"
+
+
 class AppleVisionBackend:
     """Use a bundled Swift helper to run VNRecognizeTextRequest locally."""
 
@@ -123,26 +131,44 @@ class AppleVisionBackend:
         self.source = importlib.resources.files(__package__).joinpath("apple_ocr.swift")
         source_digest = hashlib.sha256(self.source.read_bytes()).hexdigest()
         self.cache_key = json.dumps([self.name, platform.mac_ver()[0], source_digest, self.languages])
+        helper = json.dumps([source_digest, platform.mac_ver()[0], platform.machine()])
+        self._helper_key = hashlib.sha256(helper.encode("utf-8")).hexdigest()[:20]
         self._lock = threading.Lock()
         self._compiled: Path | None = None
 
     def _binary(self) -> Path:
+        """Compile the Swift helper once and reuse it until the helper or macOS changes."""
         with self._lock:
             if self._compiled is not None:
                 return self._compiled
+            cached = _helper_cache_dir() / f"apple-ocr-{self._helper_key}"
+            if cached.is_file() and os.access(cached, os.X_OK):
+                self._compiled = cached
+                return cached
             compiler = shutil.which("swiftc")
             if compiler is None:
                 raise OCRError("Swift is required for Apple Vision OCR. Install Apple's Xcode Command Line Tools.")
-            temp = tempfile.TemporaryDirectory(prefix="localvision-apple-")
-            binary = Path(temp.name) / "recognize"
+            try:
+                cached.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                build_dir = tempfile.TemporaryDirectory(prefix="localvision-apple-", dir=cached.parent)
+            except OSError:
+                cached = None
+                build_dir = tempfile.TemporaryDirectory(prefix="localvision-apple-")
+            binary = Path(build_dir.name) / "recognize"
             try:
                 with importlib.resources.as_file(self.source) as source_path:
                     _run([compiler, "-O", str(source_path), "-o", str(binary)],
                          "Swift compilation (requires the Xcode Command Line Tools)", timeout=120)
+                if cached is not None:
+                    # An atomic rename, so a second copy of the app never runs a half-written file.
+                    os.replace(binary, cached)
+                    build_dir.cleanup()
+                    binary = cached
             except BaseException:
-                temp.cleanup()
+                build_dir.cleanup()
                 raise
-            weakref.finalize(self, temp.cleanup)
+            if cached is None:
+                weakref.finalize(self, build_dir.cleanup)
             self._compiled = binary
             return binary
 
@@ -220,7 +246,9 @@ class TesseractBackend:
                     raise OCRError("The image exceeds the 64 megapixel limit for Tesseract.")
                 upright = ImageOps.exif_transpose(source)
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
-            raise OCRError(f"Could not decode image: {exc}") from exc
+            # Pillow names the full file path; keep only the file name.
+            reason = str(exc).replace(str(image.resolve()), image.name).replace(str(image), image.name)
+            raise OCRError(f"Could not decode image: {reason}") from exc
         if "A" in upright.getbands() or "transparency" in upright.info:
             rgba = upright.convert("RGBA")
             upright = Image.new("RGB", rgba.size, "white")

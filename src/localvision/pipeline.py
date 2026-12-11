@@ -16,7 +16,7 @@ from threading import Lock
 
 from .images import ImageError, file_bytes, image_suffix, input_sources, url_bytes, url_filename
 from .ocr import OCRError, OCRLine, OCRResult, make_backend
-from .rules import Ruleset, interpret
+from .rules import DEFAULT_MINIMUM_CONFIDENCE, Ruleset, interpret
 
 
 def default_data_dir():
@@ -130,7 +130,8 @@ class LocalVision:
                       orientation=ocr.orientation, cached=cached)
         if ruleset is not None:
             result.update(interpret(ocr.lines, ruleset))
-        elif any(line.confidence is not None and line.confidence < 0.65 for line in ocr.lines):
+        elif any(line.confidence is not None and line.confidence < DEFAULT_MINIMUM_CONFIDENCE
+                 for line in ocr.lines):
             result['needs_review'] = True
             result['review_reasons'].append('Some text was recognized with low confidence.')
         if ruleset is None and not ocr.text.strip():
@@ -180,7 +181,14 @@ class LocalVision:
             'decisions': [], 'needs_review': False, 'review_reasons': [], 'error': None,
         }
 
+    def _private_paths_removed(self, message):
+        """Keep the workspace location out of messages that are stored and exported."""
+        for folder, label in ((self.image_dir, ''), (self.data_dir, 'the LocalVision data folder')):
+            message = message.replace(str(folder) + os.sep, label and label + os.sep).replace(str(folder), label)
+        return message
+
     def _record_failure(self, filename, source, ruleset, error, image=None):
+        error = self._private_paths_removed(error)
         result = self._base_result(filename, source, ruleset)
         result.update(status='failed', error=error, needs_review=True, review_reasons=[error])
         return self._save_result(result, image)

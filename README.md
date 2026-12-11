@@ -39,7 +39,7 @@ You can also use Tesseract on a Mac: install it and add `--backend tesseract`. T
 | Example | What to look for |
 | --- | --- |
 | Equipment inventory | Two similar serial numbers are matched to different saved records. One has the wrong model. |
-| Receipt totals | A sideways receipt is still read. The grand total is checked against an expense limit. |
+| Receipt totals | A sideways receipt is still read. The subtotal and tax must add up to the total, and the total is checked against an expense limit. |
 | Food ingredients | A named ingredient is found and the package weight is read. |
 | French packaging | The lot code and volume are read from a French label. |
 | Fiber content | 10% wool and 90% polyester are read correctly. A label where names and numbers are on separate lines goes to review. |
@@ -122,7 +122,18 @@ There are three kinds of field:
 - **`keyword`** looks for any of the words in `keywords`, including spelling variants. A `threshold` below `1` also accepts near-misses such as typos; those always go to review.
 - **`labeled_percentage`** finds a percentage next to its label, such as `10% wool`, and sends unclear pairings to review.
 
-Checks (`decisions`) compare a field with a fixed `value`, or with a saved `record` looked up by another field. The equipment inventory example shows a complete record look-up. Note that the `contains` check matches exact text, including upper and lower case, and does not understand phrases like "no flax" or "may contain flax".
+Checks (`decisions`) compare a field with one of three things:
+
+- a fixed **`value`**, for example `"value": 25`;
+- a saved **`record`** looked up by another field (see the equipment inventory example);
+- the **`sum_of`** other number fields, for example `"sum_of": ["subtotal", "tax"]` on the `total` field. If the numbers don't add up, one of them was probably misread, so the check fails, the photo goes to review, and no other check trusts those values. See the receipt totals example.
+
+The operators are `eq`, `ne`, `lt`, `lte`, `gt`, `gte` and `contains`. A few of them are deliberately cautious:
+
+- **`contains`** ignores upper and lower case and looks for the whole word. If the word only appears in a warning ("may contain flax", "traces of flax"), after a negation ("no flax", "flax-free", "free from: flax") or inside a longer word ("flaxseed"), the check goes to review instead of passing. The lists of warning and negation words are in English and French and are a starting point, not a guarantee.
+- **`eq` and `ne`** go to review when a text value is exactly one character away from the expected one (for example `NX-402877` against `NX-402817`), because that is usually a misread rather than a real difference.
+
+Before matching, Cyrillic or Greek letters that look like Latin ones are read as Latin when they sit inside an otherwise Latin word, such as a Cyrillic `Х` in `TAX`. The evidence keeps the text exactly as it was read and is marked "look-alike letters read as Latin".
 
 Developers can also call `localvision.ocr.make_backend()` to read text with positions and confidence, `localvision.rules.interpret()` to apply a profile to text from anywhere, or plug in their own engine by implementing `OCRBackend` and passing it to `LocalVision(backend=...)`.
 

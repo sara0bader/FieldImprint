@@ -1,7 +1,7 @@
 {
   "profiles": {
     "inventory": "Read equipment serial numbers and compare them with a saved inventory record.",
-    "receipts": "Read the date and grand total, then check an expense limit.",
+    "receipts": "Read the date, subtotal, tax and total, check that they add up, then check an expense limit.",
     "ingredients": "Read ingredients and package weight, then check for flax.",
     "packaging": "Read the volume and lot code on French packaging.",
     "fibers": "Associate each percentage with its named fiber and flag ambiguous layouts.",
@@ -51,9 +51,12 @@
       "expected_text": "JUNIPER SUPPLY\nDATE: 2025-03-19\nSUBTOTAL: $16.00\nTAX: $1.28\nTOTAL: $17.28",
       "expected_fields": {
         "date": "2025-03-19",
+        "subtotal": 16,
+        "tax": 1.28,
         "total": 17.28
       },
       "expected_decisions": {
+        "Subtotal plus tax equals total": "pass",
         "Within the 25.00 expense limit": "pass"
       },
       "expected_status": "ok"
@@ -67,9 +70,12 @@
       "expected_text": "JUNIPER SUPPLY\nDATE: 2025-10-07\nSUBTOTAL: $26.50\nTAX: $2.12\nTOTAL: $28.62",
       "expected_fields": {
         "date": "2025-10-07",
+        "subtotal": 26.5,
+        "tax": 2.12,
         "total": 28.62
       },
       "expected_decisions": {
+        "Subtotal plus tax equals total": "pass",
         "Within the 25.00 expense limit": "fail"
       },
       "expected_status": "ok"
